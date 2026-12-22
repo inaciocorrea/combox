@@ -9,7 +9,7 @@ use std::fs;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
-    menu::{ContextMenu, Menu, MenuItem},
+    menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::WebviewBuilder,
     window::WindowBuilder,
