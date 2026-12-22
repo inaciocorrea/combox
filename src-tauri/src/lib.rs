@@ -448,10 +448,29 @@ fn spawn_auto_hibernate_loop(app: AppHandle) {
     });
 }
 
+fn send_test_notification(app: &AppHandle) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title("Combox")
+        .body("Notificações nativas funcionando!")
+        .show()
+        .map_err(|e| {
+            eprintln!("[combox] erro ao enviar notificação de teste: {e}");
+            e.to_string()
+        })
+}
+
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "Abrir Combox", true, None::<&str>)?;
+    let test_notif_item = MenuItem::with_id(
+        app,
+        "test-notification",
+        "Testar notificação",
+        true,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&show_item, &test_notif_item, &quit_item])?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
@@ -479,6 +498,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 fn handle_menu_event(app: &AppHandle, id: &str) {
     if id == "show" {
         show_main_window(app);
+        return;
+    }
+    if id == "test-notification" {
+        let _ = send_test_notification(app);
         return;
     }
     if id == "quit" {
@@ -739,6 +762,11 @@ fn reload_service(app: AppHandle, service_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn test_notification(app: AppHandle) -> Result<(), String> {
+    send_test_notification(&app)
+}
+
+#[tauri::command]
 fn show_service_menu(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -833,7 +861,8 @@ pub fn run() {
             hibernate_service,
             remove_service,
             reload_service,
-            show_service_menu
+            show_service_menu,
+            test_notification
         ])
         .setup(move |app| {
             setup_tray(app.handle())?;

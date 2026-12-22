@@ -382,6 +382,15 @@ async function init() {
 
   document.getElementById("btn-close-panel").addEventListener("click", closePanel);
 
+  document.getElementById("btn-test-notif").addEventListener("click", async () => {
+    hideError();
+    try {
+      await invoke("test_notification");
+    } catch (err) {
+      showError(typeof err === "string" ? err : "Não foi possível enviar a notificação de teste.");
+    }
+  });
+
   document.getElementById("btn-reload").addEventListener("click", async () => {
     if (!activeId) return;
     await invoke("reload_service", { serviceId: activeId });
