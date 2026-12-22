@@ -7,6 +7,8 @@ pub struct ServiceConfig {
     pub id: String,
     pub name: String,
     pub short_label: String,
+    #[serde(default)]
+    pub icon: Option<String>,
     pub url: String,
     pub allowed_hosts: Vec<String>,
     pub user_agent: Option<String>,

@@ -39,6 +39,7 @@ struct UnreadPayload {
 struct NewServiceInput {
     name: String,
     short_label: Option<String>,
+    icon: Option<String>,
     url: String,
     allowed_hosts: Option<Vec<String>>,
     user_agent: Option<String>,
@@ -420,6 +421,11 @@ fn add_service(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let icon = input
+        .icon
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     let service = {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
         let id = unique_service_id(&name, &cfg.services);
@@ -427,6 +433,7 @@ fn add_service(
             id,
             name,
             short_label,
+            icon,
             url: parsed.to_string(),
             allowed_hosts,
             user_agent,
@@ -438,13 +445,15 @@ fn add_service(
         svc
     };
 
+    // Shrink the sidebar before adding the child WebView so WebView2 renders it immediately.
+    *state.active_service.lock().map_err(|e| e.to_string())? = Some(service.id.clone());
+    *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
+    sync_layout(&app);
+
     let window = app
         .get_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "Janela principal não encontrada".to_string())?;
     create_service_webview(&app, &window, &service, true)?;
-
-    *state.active_service.lock().map_err(|e| e.to_string())? = Some(service.id.clone());
-    *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
     apply_visibility(&app);
 
     Ok(service)

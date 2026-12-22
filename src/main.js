@@ -4,9 +4,46 @@ const listen = window.__TAURI__.event.listen;
 const LINUX_CHROME_UA =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+const SERVICE_ICONS = {
+  whatsapp: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M12 2a9.9 9.9 0 0 0-8.46 15.05L2.2 21.8l4.88-1.28A9.9 9.9 0 1 0 12 2Z" fill="#25D366"/>
+    <path d="M9.6 7.9c-.22-.5-.46-.51-.67-.52h-.57c-.2 0-.52.08-.8.37-.27.3-1.05 1.03-1.05 2.5s1.08 2.9 1.23 3.1c.15.2 2.08 3.33 5.14 4.53 2.54 1 3.06.8 3.61.75.55-.05 1.78-.73 2.03-1.43.25-.7.25-1.3.18-1.43-.08-.12-.28-.2-.58-.35-.3-.15-1.78-.88-2.06-.98-.27-.1-.47-.15-.67.15-.2.3-.78.98-.95 1.18-.18.2-.35.22-.65.07-.3-.15-1.27-.47-2.42-1.5-.9-.8-1.5-1.78-1.67-2.08-.18-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.18.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.66-1.63-.92-2.22Z" fill="#fff"/>
+  </svg>`,
+  telegram: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="10" fill="#229ED9"/>
+    <path d="M17.15 7.45 15.2 16.6c-.15.65-.53.81-1.07.5l-2.96-2.18-1.43 1.38c-.16.16-.29.29-.6.29l.21-3.02 5.49-4.96c.24-.21-.05-.33-.37-.12l-6.78 4.27-2.92-.91c-.64-.2-.65-.64.13-.95L16.2 6.53c.53-.2.99.13.95.92Z" fill="#fff"/>
+  </svg>`,
+  slack: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M6.5 14.5a2 2 0 1 1-2-2h2v2Zm1 0a2 2 0 1 1 4 0v5a2 2 0 1 1-4 0v-5Z" fill="#E01E5A"/>
+    <path d="M9.5 6.5a2 2 0 1 1 2-2v2h-2Zm0 1a2 2 0 1 1 0 4h-5a2 2 0 1 1 0-4h5Z" fill="#36C5F0"/>
+    <path d="M17.5 9.5a2 2 0 1 1 2 2h-2v-2Zm-1 0a2 2 0 1 1-4 0v-5a2 2 0 1 1 4 0v5Z" fill="#2EB67D"/>
+    <path d="M14.5 17.5a2 2 0 1 1-2 2v-2h2Zm0-1a2 2 0 1 1 0-4h5a2 2 0 1 1 0 4h-5Z" fill="#ECB22E"/>
+  </svg>`,
+  discord: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2" y="2" width="20" height="20" rx="5" fill="#5865F2"/>
+    <path d="M16.93 8.15a12.3 12.3 0 0 0-3.04-.94l-.38.77a11.3 11.3 0 0 0-3.02 0l-.38-.77a12.3 12.3 0 0 0-3.04.94C5.15 11.02 4.62 13.82 4.88 16.58a12.4 12.4 0 0 0 3.72 1.88l.78-1.26a7.8 7.8 0 0 1-1.23-.6l.3-.23c2.33 1.07 4.86 1.07 7.16 0l.3.23c-.4.24-.81.44-1.23.6l.78 1.26a12.4 12.4 0 0 0 3.72-1.88c.31-3.2-.53-5.97-2.25-8.43ZM9.68 14.88c-.72 0-1.3-.66-1.3-1.47s.57-1.47 1.3-1.47c.72 0 1.31.66 1.3 1.47 0 .81-.58 1.47-1.3 1.47Zm4.64 0c-.72 0-1.3-.66-1.3-1.47s.57-1.47 1.3-1.47c.73 0 1.31.66 1.3 1.47 0 .81-.57 1.47-1.3 1.47Z" fill="#fff"/>
+  </svg>`,
+  teams: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2" y="2" width="20" height="20" rx="5" fill="#5059C9"/>
+    <path d="M13 8.5h4.5c.55 0 1 .45 1 1v4a2.5 2.5 0 0 1-5 0v-5Z" fill="#fff" fill-opacity=".85"/>
+    <circle cx="16.25" cy="6.5" r="1.5" fill="#fff" fill-opacity=".85"/>
+    <rect x="5.5" y="8" width="8" height="8" rx="1.5" fill="#3B429F"/>
+    <path d="M8.1 10.6h2.8v.9h-.95V14h-.9v-2.5H8.1v-.9Z" fill="#fff"/>
+  </svg>`,
+  "google-chat": `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M5 4h11a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H9l-4 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z" fill="#00AC47"/>
+    <path d="M7.5 9.5h9M7.5 12.5h6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>`,
+  custom: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" stroke="#8b92a1" stroke-width="1.8"/>
+    <path d="M3.5 12h17M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" stroke="#8b92a1" stroke-width="1.5"/>
+  </svg>`,
+};
+
 const PRESETS = [
   {
     key: "whatsapp",
+    icon: "whatsapp",
     name: "WhatsApp",
     short_label: "WA",
     url: "https://web.whatsapp.com",
@@ -15,6 +52,7 @@ const PRESETS = [
   },
   {
     key: "telegram",
+    icon: "telegram",
     name: "Telegram",
     short_label: "TG",
     url: "https://web.telegram.org/k/",
@@ -23,6 +61,7 @@ const PRESETS = [
   },
   {
     key: "slack",
+    icon: "slack",
     name: "Slack",
     short_label: "SL",
     url: "https://app.slack.com/client",
@@ -31,6 +70,7 @@ const PRESETS = [
   },
   {
     key: "discord",
+    icon: "discord",
     name: "Discord",
     short_label: "DC",
     url: "https://discord.com/app",
@@ -39,6 +79,7 @@ const PRESETS = [
   },
   {
     key: "teams",
+    icon: "teams",
     name: "Teams",
     short_label: "TM",
     url: "https://teams.microsoft.com",
@@ -47,6 +88,7 @@ const PRESETS = [
   },
   {
     key: "google-chat",
+    icon: "google-chat",
     name: "Google Chat",
     short_label: "GC",
     url: "https://mail.google.com/chat",
@@ -55,13 +97,13 @@ const PRESETS = [
   },
   {
     key: "custom",
+    icon: "custom",
     name: "",
     short_label: "",
     url: "",
     allowed_hosts: null,
     user_agent: null,
     label: "Personalizado",
-    badge: "URL",
   },
 ];
 
@@ -80,6 +122,22 @@ function getInitials(name) {
     .join("");
 }
 
+function getIconMarkup(service) {
+  const key = service.icon || inferIconKey(service.url);
+  return key && SERVICE_ICONS[key] ? SERVICE_ICONS[key] : null;
+}
+
+function inferIconKey(url) {
+  const lower = (url || "").toLowerCase();
+  if (lower.includes("whatsapp.com")) return "whatsapp";
+  if (lower.includes("telegram.org")) return "telegram";
+  if (lower.includes("slack.com")) return "slack";
+  if (lower.includes("discord.com") || lower.includes("discordapp.com")) return "discord";
+  if (lower.includes("teams.microsoft.com")) return "teams";
+  if (lower.includes("chat.google.com") || lower.includes("mail.google.com/chat")) return "google-chat";
+  return null;
+}
+
 function getSelectedPreset() {
   return PRESETS.find((p) => p.key === selectedPresetKey) || null;
 }
@@ -93,7 +151,13 @@ function renderSidebar() {
     btn.type = "button";
     btn.className = "service-btn" + (!panelOpen && service.id === activeId ? " active" : "");
     btn.title = service.name;
-    btn.textContent = service.short_label || getInitials(service.name);
+
+    const icon = getIconMarkup(service);
+    if (icon) {
+      btn.innerHTML = icon;
+    } else {
+      btn.textContent = service.short_label || getInitials(service.name);
+    }
 
     const count = unreadCounts.get(service.id) || 0;
     if (count > 0) {
@@ -126,15 +190,15 @@ function renderPresets() {
     btn.type = "button";
     btn.className = "preset-btn" + (preset.key === selectedPresetKey ? " selected" : "");
 
-    const badge = document.createElement("span");
-    badge.className = "preset-badge";
-    badge.textContent = preset.badge || preset.short_label;
+    const iconWrap = document.createElement("span");
+    iconWrap.className = "preset-icon";
+    iconWrap.innerHTML = SERVICE_ICONS[preset.icon] || SERVICE_ICONS.custom;
 
     const name = document.createElement("span");
     name.className = "preset-name";
     name.textContent = preset.label || preset.name;
 
-    btn.appendChild(badge);
+    btn.appendChild(iconWrap);
     btn.appendChild(name);
 
     btn.addEventListener("click", () => {
@@ -162,6 +226,18 @@ function renderInstalledList() {
     const row = document.createElement("div");
     row.className = "installed-item";
 
+    const leading = document.createElement("div");
+    leading.className = "installed-leading";
+
+    const iconWrap = document.createElement("div");
+    iconWrap.className = "installed-icon";
+    const icon = getIconMarkup(service);
+    if (icon) {
+      iconWrap.innerHTML = icon;
+    } else {
+      iconWrap.textContent = service.short_label || getInitials(service.name);
+    }
+
     const meta = document.createElement("div");
     meta.className = "installed-meta";
 
@@ -175,6 +251,8 @@ function renderInstalledList() {
 
     meta.appendChild(name);
     meta.appendChild(url);
+    leading.appendChild(iconWrap);
+    leading.appendChild(meta);
 
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
@@ -191,7 +269,7 @@ function renderInstalledList() {
       renderAll();
     });
 
-    row.appendChild(meta);
+    row.appendChild(leading);
     row.appendChild(removeBtn);
     list.appendChild(row);
   }
@@ -288,10 +366,12 @@ async function init() {
     submitBtn.disabled = true;
 
     const preset = getSelectedPreset();
+    const url = document.getElementById("input-url").value.trim();
     const input = {
       name: document.getElementById("input-name").value.trim(),
       short_label: document.getElementById("input-label").value.trim() || null,
-      url: document.getElementById("input-url").value.trim(),
+      icon: preset?.icon || inferIconKey(url),
+      url,
       allowed_hosts: preset?.allowed_hosts || null,
       user_agent: document.getElementById("input-ua").value.trim() || null,
     };
@@ -304,6 +384,7 @@ async function init() {
       selectedPresetKey = null;
       event.target.reset();
       renderAll();
+      await invoke("switch_service", { serviceId: created.id });
     } catch (err) {
       showError(typeof err === "string" ? err : "Não foi possível adicionar o aplicativo.");
     } finally {
