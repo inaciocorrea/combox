@@ -1,4 +1,5 @@
 mod config;
+mod links;
 
 use config::{
     load_or_create_config, save_config, service_data_dir, unique_service_id, AppConfig,
@@ -15,6 +16,7 @@ use tauri::{
     window::WindowBuilder,
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent,
 };
+use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -367,6 +369,45 @@ fn toggle_service_mute(app: &AppHandle, service_id: &str) -> Result<bool, String
     };
     emit_services_updated(app);
     Ok(muted)
+}
+
+fn open_deep_link(app: &AppHandle, raw_url: &str, only_if_other_than: Option<&str>) -> bool {
+    let Some((kind, target_url)) = links::resolve_deep_link(raw_url) else {
+        return false;
+    };
+
+    let target_service_id = {
+        let state = app.state::<AppState>();
+        let Ok(cfg) = state.config.lock() else {
+            return false;
+        };
+        links::find_service_for_kind(&cfg.services, kind).map(|s| s.id.clone())
+    };
+
+    let Some(target_service_id) = target_service_id else {
+        return false;
+    };
+
+    if only_if_other_than == Some(target_service_id.as_str()) {
+        return false;
+    }
+
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        show_main_window(&app_clone);
+        if perform_switch(&app_clone, &target_service_id).is_ok() {
+            let _ = app_clone.emit_to(SIDEBAR_LABEL, "service-activated", target_service_id.clone());
+            if let Ok(js_url) = serde_json::to_string(&target_url) {
+                if let Some(window) = app_clone.get_window(MAIN_WINDOW_LABEL) {
+                    if let Some(wv) = window.get_webview(&service_label(&target_service_id)) {
+                        let _ = wv.eval(&format!("window.location.href = {js_url};"));
+                    }
+                }
+            }
+        }
+    });
+
+    true
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -1069,6 +1110,7 @@ fn create_service_webview(
     let (pos, size) = content_bounds(window, &layout);
 
     let open_links_inside = service.open_links_inside;
+    let svc_id_for_nav = service.id.clone();
 
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
@@ -1076,6 +1118,9 @@ fn create_service_webview(
             let scheme = url.scheme();
             if scheme == "about" || scheme == "blob" || scheme == "data" {
                 return true;
+            }
+            if open_deep_link(&app_for_nav, url.as_str(), Some(&svc_id_for_nav)) {
+                return false;
             }
             if open_links_inside || is_allowed_url(url, &allowed_hosts) {
                 return true;
@@ -1519,6 +1564,15 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            show_main_window(app);
+            for arg in args.iter().skip(1) {
+                if open_deep_link(app, arg, None) {
+                    break;
+                }
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
@@ -1592,6 +1646,21 @@ pub fn run() {
             });
 
             spawn_auto_hibernate_loop(app.handle().clone());
+
+            let app_for_links = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    if open_deep_link(&app_for_links, url.as_str(), None) {
+                        break;
+                    }
+                }
+            });
+
+            for arg in std::env::args().skip(1) {
+                if open_deep_link(app.handle(), &arg, None) {
+                    break;
+                }
+            }
 
             Ok(())
         })

@@ -13,6 +13,13 @@
       "csp": null
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["combox", "whatsapp", "tg", "slack"]
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
