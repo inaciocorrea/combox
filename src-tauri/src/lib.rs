@@ -772,7 +772,7 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
 }
 
 #[cfg(target_os = "windows")]
-fn setup_webview_notifications(
+fn setup_webview_hooks(
     webview: &tauri::Webview,
     app: AppHandle,
     service_id: String,
@@ -781,15 +781,19 @@ fn setup_webview_notifications(
     use webview2_com::{
         take_pwstr,
         Microsoft::Web::WebView2::Win32::{
-            ICoreWebView2_24, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
-            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+            ICoreWebView2_24, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         },
-        NotificationReceivedEventHandler, PermissionRequestedEventHandler,
+        AcceleratorKeyPressedEventHandler, NotificationReceivedEventHandler,
+        PermissionRequestedEventHandler,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
     use windows_core::{Interface, PWSTR};
 
+    let app_for_keys = app.clone();
     let _ = webview.with_webview(move |platform_webview| unsafe {
-        let Ok(core) = platform_webview.controller().CoreWebView2() else {
+        let controller = platform_webview.controller();
+        let Ok(core) = controller.CoreWebView2() else {
             return;
         };
 
@@ -858,6 +862,104 @@ fn setup_webview_notifications(
             let mut notif_token = 0i64;
             let _ = core_24.add_NotificationReceived(&notif_handler, &mut notif_token);
         }
+
+        // Intercept Ctrl+K, Ctrl+R, and Ctrl+1..9 while a child WebView has focus.
+        let key_handler = AcceleratorKeyPressedEventHandler::create(Box::new(
+            move |_sender, args| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                let mut kind = Default::default();
+                if args.KeyEventKind(&mut kind).is_err()
+                    || kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                {
+                    return Ok(());
+                }
+
+                let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+                let alt = GetKeyState(VK_MENU.0 as i32) < 0;
+                let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                if !ctrl || alt || shift {
+                    return Ok(());
+                }
+
+                let mut vk = 0u32;
+                if args.VirtualKey(&mut vk).is_err() {
+                    return Ok(());
+                }
+
+                if vk == 0x4B {
+                    // Ctrl+K -> open quick-switch palette
+                    let app_clone = app_for_keys.clone();
+                    let _ = app_for_keys.run_on_main_thread(move || {
+                        if let Some(state) = app_clone.try_state::<AppState>() {
+                            if let Ok(mut expanded) = state.panel_expanded.lock() {
+                                *expanded = true;
+                            }
+                        }
+                        apply_visibility(&app_clone);
+                        if let Some(window) = app_clone.get_window(MAIN_WINDOW_LABEL) {
+                            if let Some(sidebar) = window.get_webview(SIDEBAR_LABEL) {
+                                let _ = sidebar.set_focus();
+                            }
+                        }
+                        let _ = app_clone.emit_to(SIDEBAR_LABEL, "open-palette", ());
+                    });
+                    let _ = args.SetHandled(true);
+                } else if vk == 0x52 {
+                    // Ctrl+R -> reload active service
+                    let app_clone = app_for_keys.clone();
+                    let _ = app_for_keys.run_on_main_thread(move || {
+                        let active = app_clone
+                            .state::<AppState>()
+                            .active_service
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.clone());
+                        if let (Some(id), Some(window)) =
+                            (active, app_clone.get_window(MAIN_WINDOW_LABEL))
+                        {
+                            if let Some(wv) = window.get_webview(&service_label(&id)) {
+                                let _ = wv.eval("window.location.reload()");
+                            }
+                        }
+                    });
+                    let _ = args.SetHandled(true);
+                } else if (0x31..=0x39).contains(&vk) {
+                    // Ctrl+1..9 -> switch service by position
+                    let idx = (vk - 0x31) as usize;
+                    let target_id = app_for_keys
+                        .state::<AppState>()
+                        .config
+                        .lock()
+                        .ok()
+                        .and_then(|cfg| {
+                            cfg.services
+                                .iter()
+                                .filter(|s| s.enabled)
+                                .nth(idx)
+                                .map(|s| s.id.clone())
+                        });
+                    if let Some(target_id) = target_id {
+                        let app_clone = app_for_keys.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if perform_switch(&app_clone, &target_id).is_ok() {
+                                let _ = app_clone.emit_to(
+                                    SIDEBAR_LABEL,
+                                    "service-activated",
+                                    target_id,
+                                );
+                            }
+                        });
+                        let _ = args.SetHandled(true);
+                    }
+                }
+
+                Ok(())
+            },
+        ));
+        let mut key_token = 0i64;
+        let _ = controller.add_AcceleratorKeyPressed(&key_handler, &mut key_token);
     });
 }
 
@@ -910,7 +1012,7 @@ fn create_service_webview(
     })?;
 
     #[cfg(target_os = "windows")]
-    setup_webview_notifications(&webview, app.clone(), service.id.clone(), service.name.clone());
+    setup_webview_hooks(&webview, app.clone(), service.id.clone(), service.name.clone());
 
     if visible {
         let _ = webview.show();

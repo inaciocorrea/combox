@@ -597,6 +597,21 @@ async function init() {
     renderAll();
   });
 
+  await listen("open-palette", () => {
+    paletteOpen = true;
+    paletteIndex = 0;
+    document.getElementById("palette-input").value = "";
+    renderAll();
+    document.getElementById("palette-input").focus();
+  });
+
+  await listen("service-activated", (event) => {
+    activeId = event.payload;
+    panelOpen = false;
+    paletteOpen = false;
+    renderAll();
+  });
+
   await listen("service-hibernated", (event) => {
     const { service_id, hibernated } = event.payload;
     if (hibernated) {
