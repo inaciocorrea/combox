@@ -286,7 +286,14 @@ fn create_service_webview(
     let app_for_nav = app.clone();
     let app_for_title = app.clone();
     let svc_id = service.id.clone();
+    let svc_id_nav = service.id.clone();
     let svc_name = service.name.clone();
+
+    let (pos, size) = content_bounds(window);
+    eprintln!(
+        "[combox] criando webview '{}' em {} ({:?}, {:?}, visible={visible})",
+        svc_id, parsed_url, pos, size
+    );
 
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
@@ -298,6 +305,7 @@ fn create_service_webview(
             if is_allowed_url(url, &allowed_hosts) {
                 return true;
             }
+            eprintln!("[combox] '{}' abriu link externo: {}", svc_id_nav, url);
             let _ = app_for_nav.opener().open_url(url.as_str(), None::<&str>);
             false
         })
@@ -312,12 +320,17 @@ fn create_service_webview(
         }
     }
 
-    let (pos, size) = content_bounds(window);
     let webview = window
         .add_child(builder, pos, size)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            eprintln!("[combox] erro ao criar webview '{}': {e}", service.id);
+            e.to_string()
+        })?;
 
-    if !visible {
+    if visible {
+        let _ = webview.show();
+        let _ = webview.set_focus();
+    } else {
         let _ = webview.hide();
     }
 
@@ -345,7 +358,7 @@ fn set_panel_mode(app: AppHandle, state: State<'_, AppState>, expanded: bool) ->
 }
 
 #[tauri::command]
-fn switch_service(app: AppHandle, state: State<'_, AppState>, service_id: String) -> Result<(), String> {
+async fn switch_service(app: AppHandle, state: State<'_, AppState>, service_id: String) -> Result<(), String> {
     let window = app
         .get_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "Janela principal não encontrada".to_string())?;
@@ -360,18 +373,20 @@ fn switch_service(app: AppHandle, state: State<'_, AppState>, service_id: String
         .ok_or_else(|| format!("Serviço '{service_id}' não encontrado"))?
         .clone();
 
+    *state.active_service.lock().map_err(|e| e.to_string())? = Some(target.id.clone());
+    *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
+    sync_layout(&app);
+
     if window.get_webview(&service_label(&target.id)).is_none() {
         create_service_webview(&app, &window, &target, true)?;
     }
 
-    *state.active_service.lock().map_err(|e| e.to_string())? = Some(target.id);
-    *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
     apply_visibility(&app);
     Ok(())
 }
 
 #[tauri::command]
-fn add_service(
+async fn add_service(
     app: AppHandle,
     state: State<'_, AppState>,
     input: NewServiceInput,

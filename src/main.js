@@ -384,7 +384,6 @@ async function init() {
       selectedPresetKey = null;
       event.target.reset();
       renderAll();
-      await invoke("switch_service", { serviceId: created.id });
     } catch (err) {
       showError(typeof err === "string" ? err : "Não foi possível adicionar o aplicativo.");
     } finally {
