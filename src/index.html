@@ -7,14 +7,82 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <aside class="sidebar" aria-label="Serviços">
-      <div id="services" class="services"></div>
-      <div class="sidebar-footer">
-        <button id="btn-reload" class="icon-btn" type="button" title="Recarregar serviço ativo">
-          ↻
-        </button>
-      </div>
-    </aside>
+    <div class="layout">
+      <aside class="sidebar" aria-label="Serviços">
+        <div id="services" class="services"></div>
+        <div class="sidebar-footer">
+          <button id="btn-add" class="icon-btn" type="button" title="Adicionar ou gerenciar aplicativos">
+            +
+          </button>
+          <button id="btn-reload" class="icon-btn" type="button" title="Recarregar serviço ativo">
+            ↻
+          </button>
+        </div>
+      </aside>
+
+      <main id="panel" class="panel" hidden>
+        <div class="panel-inner">
+          <header class="panel-header">
+            <div>
+              <h1 id="panel-title">Adicionar aplicativo</h1>
+              <p id="panel-subtitle" class="subtitle">
+                Escolha um preset ou informe a URL de qualquer versão web.
+              </p>
+            </div>
+            <button id="btn-close-panel" class="secondary-btn" type="button" hidden>
+              Voltar
+            </button>
+          </header>
+
+          <section class="section">
+            <h2>Presets rápidos</h2>
+            <div id="presets" class="presets-grid"></div>
+          </section>
+
+          <section class="section">
+            <form id="add-form" class="form">
+              <div class="form-row">
+                <label class="field grow">
+                  <span>Nome</span>
+                  <input id="input-name" type="text" placeholder="Ex.: WhatsApp Trabalho" required />
+                </label>
+                <label class="field short">
+                  <span>Sigla</span>
+                  <input id="input-label" type="text" maxlength="3" placeholder="WA" />
+                </label>
+              </div>
+
+              <label class="field">
+                <span>URL</span>
+                <input id="input-url" type="text" placeholder="https://web.whatsapp.com" required />
+              </label>
+
+              <details class="advanced">
+                <summary>Opções avançadas</summary>
+                <label class="field">
+                  <span>User-Agent personalizado (opcional)</span>
+                  <input id="input-ua" type="text" placeholder="Usar padrão do sistema" />
+                </label>
+              </details>
+
+              <p id="form-error" class="error" hidden></p>
+
+              <div class="form-actions">
+                <button id="btn-submit" class="primary-btn" type="submit">
+                  Adicionar aplicativo
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section id="installed-section" class="section" hidden>
+            <h2>Aplicativos adicionados</h2>
+            <div id="installed-list" class="installed-list"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+
     <script src="./main.js"></script>
   </body>
 </html>

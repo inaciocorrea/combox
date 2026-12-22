@@ -39,8 +39,10 @@ mise exec -- cargo run
 
 ## Configuração de serviços
 
-Na primeira execução, o app cria `~/.config/combox/config.json` com **WhatsApp** e **Telegram** já configurados, ambos com:
+O Combox inicia **vazio** na primeira execução e exibe a tela para adicionar aplicativos (presets prontos para WhatsApp, Telegram, Slack, Discord, Teams e Google Chat, além de URL personalizada).
 
-- `data_directory` isolado em `~/.config/combox/sessions/<id>` (permite múltiplas contas);
+Os serviços escolhidos ficam salvos em `~/.config/combox/config.json`, cada um com:
+
+- `data_directory` isolado em `~/.config/combox/sessions/<id>` (permite múltiplas contas do mesmo app);
 - `hibernate_after_minutes: null` (permanecem ativos para receber notificações continuamente);
 - links externos abertos no navegador padrão do sistema.

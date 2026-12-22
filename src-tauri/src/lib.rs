@@ -1,6 +1,9 @@
 mod config;
 
-use config::{load_or_create_config, service_data_dir, AppConfig, ServiceConfig};
+use config::{
+    load_or_create_config, save_config, service_data_dir, unique_service_id, AppConfig,
+    ServiceConfig,
+};
 use std::collections::HashMap;
 use std::fs;
 use std::sync::Mutex;
@@ -20,8 +23,9 @@ const SIDEBAR_LABEL: &str = "sidebar";
 const TRAY_ID: &str = "main-tray";
 
 struct AppState {
-    config: AppConfig,
+    config: Mutex<AppConfig>,
     active_service: Mutex<Option<String>>,
+    panel_expanded: Mutex<bool>,
     unread_counts: Mutex<HashMap<String, u32>>,
 }
 
@@ -29,6 +33,15 @@ struct AppState {
 struct UnreadPayload {
     service_id: String,
     count: u32,
+}
+
+#[derive(serde::Deserialize)]
+struct NewServiceInput {
+    name: String,
+    short_label: Option<String>,
+    url: String,
+    allowed_hosts: Option<Vec<String>>,
+    user_agent: Option<String>,
 }
 
 fn service_label(service_id: &str) -> String {
@@ -42,6 +55,20 @@ fn is_allowed_url(url: &tauri::Url, allowed_hosts: &[String]) -> bool {
     allowed_hosts
         .iter()
         .any(|allowed| host == allowed || host.ends_with(&format!(".{allowed}")))
+}
+
+fn default_short_label(name: &str) -> String {
+    let chars: String = name
+        .split_whitespace()
+        .filter_map(|part| part.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    if chars.is_empty() {
+        "AP".to_string()
+    } else {
+        chars
+    }
 }
 
 /// Extracts unread count from titles like "(3) WhatsApp", "(12) Telegram", or "[4] Chat".
@@ -92,20 +119,63 @@ fn content_bounds(window: &tauri::Window) -> (LogicalPosition<f64>, LogicalSize<
     )
 }
 
-fn sync_layout(window: &tauri::Window, services: &[ServiceConfig]) {
+fn sync_layout(app: &AppHandle) {
+    let Some(window) = app.get_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let expanded = state.panel_expanded.lock().map(|g| *g).unwrap_or(false);
+    let services = state
+        .config
+        .lock()
+        .map(|g| g.services.clone())
+        .unwrap_or_default();
+
     let scale = window.scale_factor().unwrap_or(1.0);
     let inner = window.inner_size().unwrap_or_default().to_logical::<f64>(scale);
 
     if let Some(sidebar) = window.get_webview(SIDEBAR_LABEL) {
+        let width = if expanded {
+            inner.width.max(1.0)
+        } else {
+            SIDEBAR_WIDTH
+        };
         let _ = sidebar.set_position(LogicalPosition::new(0.0, 0.0));
-        let _ = sidebar.set_size(LogicalSize::new(SIDEBAR_WIDTH, inner.height.max(1.0)));
+        let _ = sidebar.set_size(LogicalSize::new(width, inner.height.max(1.0)));
     }
 
-    let (pos, size) = content_bounds(window);
+    let (pos, size) = content_bounds(&window);
     for svc in services.iter().filter(|s| s.enabled) {
         if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
             let _ = wv.set_position(pos);
             let _ = wv.set_size(size);
+        }
+    }
+}
+
+fn apply_visibility(app: &AppHandle) {
+    let Some(window) = app.get_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let expanded = state.panel_expanded.lock().map(|g| *g).unwrap_or(false);
+    let active_id = state.active_service.lock().ok().and_then(|g| g.clone());
+    let services = state
+        .config
+        .lock()
+        .map(|g| g.services.clone())
+        .unwrap_or_default();
+
+    sync_layout(app);
+
+    for svc in services.iter().filter(|s| s.enabled) {
+        if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
+            if !expanded && active_id.as_deref() == Some(svc.id.as_str()) {
+                let _ = wv.show();
+                let _ = wv.set_focus();
+            } else {
+                let _ = wv.hide();
+            }
         }
     }
 }
@@ -150,8 +220,9 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
             .and_then(|g| g.clone())
             .as_deref()
             == Some(service_id);
+        let is_panel_open = state.panel_expanded.lock().map(|g| *g).unwrap_or(false);
 
-        if !is_window_focused || !is_service_active {
+        if !is_window_focused || !is_service_active || is_panel_open {
             let body = if count == 1 {
                 "1 mensagem não lida".to_string()
             } else {
@@ -234,7 +305,10 @@ fn create_service_webview(
         });
 
     if let Some(ua) = &service.user_agent {
-        builder = builder.user_agent(ua);
+        let ua = ua.trim();
+        if !ua.is_empty() {
+            builder = builder.user_agent(ua);
+        }
     }
 
     let (pos, size) = content_bounds(window);
@@ -250,14 +324,23 @@ fn create_service_webview(
 }
 
 #[tauri::command]
-fn get_services(state: State<'_, AppState>) -> Vec<ServiceConfig> {
-    state
+fn get_services(state: State<'_, AppState>) -> Result<Vec<ServiceConfig>, String> {
+    Ok(state
         .config
+        .lock()
+        .map_err(|e| e.to_string())?
         .services
         .iter()
         .filter(|s| s.enabled)
         .cloned()
-        .collect()
+        .collect())
+}
+
+#[tauri::command]
+fn set_panel_mode(app: AppHandle, state: State<'_, AppState>, expanded: bool) -> Result<(), String> {
+    *state.panel_expanded.lock().map_err(|e| e.to_string())? = expanded;
+    apply_visibility(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -268,29 +351,149 @@ fn switch_service(app: AppHandle, state: State<'_, AppState>, service_id: String
 
     let target = state
         .config
+        .lock()
+        .map_err(|e| e.to_string())?
         .services
         .iter()
         .find(|s| s.id == service_id && s.enabled)
         .ok_or_else(|| format!("Serviço '{service_id}' não encontrado"))?
         .clone();
 
-    for svc in state.config.services.iter().filter(|s| s.enabled) {
-        if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
-            if svc.id == target.id {
-                let _ = wv.show();
-                let _ = wv.set_focus();
-            } else {
-                let _ = wv.hide();
-            }
-        }
-    }
-
     if window.get_webview(&service_label(&target.id)).is_none() {
         create_service_webview(&app, &window, &target, true)?;
     }
 
     *state.active_service.lock().map_err(|e| e.to_string())? = Some(target.id);
+    *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
+    apply_visibility(&app);
     Ok(())
+}
+
+#[tauri::command]
+fn add_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: NewServiceInput,
+) -> Result<ServiceConfig, String> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err("Informe um nome para o aplicativo.".into());
+    }
+
+    let raw_url = input.url.trim();
+    let normalized_url = if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+        raw_url.to_string()
+    } else {
+        format!("https://{raw_url}")
+    };
+    let parsed: tauri::Url = normalized_url
+        .parse()
+        .map_err(|_| "URL inválida. Use algo como https://app.exemplo.com".to_string())?;
+
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "URL precisa conter um domínio válido.".to_string())?
+        .to_string();
+
+    let mut allowed_hosts = input
+        .allowed_hosts
+        .unwrap_or_default()
+        .into_iter()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .collect::<Vec<_>>();
+    if allowed_hosts.is_empty() {
+        allowed_hosts.push(host.clone());
+        if let Some(root) = host.strip_prefix("www.") {
+            allowed_hosts.push(root.to_string());
+        }
+    }
+
+    let short_label = input
+        .short_label
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_short_label(&name));
+
+    let user_agent = input
+        .user_agent
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let service = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let id = unique_service_id(&name, &cfg.services);
+        let svc = ServiceConfig {
+            id,
+            name,
+            short_label,
+            url: parsed.to_string(),
+            allowed_hosts,
+            user_agent,
+            hibernate_after_minutes: None,
+            enabled: true,
+        };
+        cfg.services.push(svc.clone());
+        save_config(&cfg)?;
+        svc
+    };
+
+    let window = app
+        .get_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "Janela principal não encontrada".to_string())?;
+    create_service_webview(&app, &window, &service, true)?;
+
+    *state.active_service.lock().map_err(|e| e.to_string())? = Some(service.id.clone());
+    *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
+    apply_visibility(&app);
+
+    Ok(service)
+}
+
+#[tauri::command]
+fn remove_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    service_id: String,
+) -> Result<Option<String>, String> {
+    let next_service = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.services.retain(|s| s.id != service_id);
+        save_config(&cfg)?;
+        cfg.services
+            .iter()
+            .find(|s| s.enabled)
+            .map(|s| s.id.clone())
+    };
+
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        if let Some(wv) = window.get_webview(&service_label(&service_id)) {
+            let _ = wv.close();
+        }
+    }
+
+    let total = {
+        let Ok(mut counts) = state.unread_counts.lock() else {
+            return Ok(next_service);
+        };
+        counts.remove(&service_id);
+        counts.values().sum()
+    };
+    update_tray_tooltip(&app, total);
+
+    let mut active = state.active_service.lock().map_err(|e| e.to_string())?;
+    if active.as_deref() == Some(service_id.as_str()) {
+        *active = next_service.clone();
+    }
+    let has_any = next_service.is_some();
+    drop(active);
+
+    if !has_any {
+        *state.panel_expanded.lock().map_err(|e| e.to_string())? = true;
+    }
+    apply_visibility(&app);
+
+    Ok(next_service)
 }
 
 #[tauri::command]
@@ -312,18 +515,23 @@ pub fn run() {
         .iter()
         .find(|s| s.enabled)
         .map(|s| s.id.clone());
+    let start_expanded = first_service.is_none();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
-            config: config.clone(),
+            config: Mutex::new(config.clone()),
             active_service: Mutex::new(first_service.clone()),
+            panel_expanded: Mutex::new(start_expanded),
             unread_counts: Mutex::new(HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
             get_services,
+            set_panel_mode,
             switch_service,
+            add_service,
+            remove_service,
             reload_service
         ])
         .setup(move |app| {
@@ -338,23 +546,27 @@ pub fn run() {
             let sidebar = WebviewBuilder::new(SIDEBAR_LABEL, WebviewUrl::App("index.html".into()));
             let scale = window.scale_factor().unwrap_or(1.0);
             let inner = window.inner_size()?.to_logical::<f64>(scale);
+            let initial_sidebar_width = if start_expanded {
+                inner.width.max(1.0)
+            } else {
+                SIDEBAR_WIDTH
+            };
             window.add_child(
                 sidebar,
                 LogicalPosition::new(0.0, 0.0),
-                LogicalSize::new(SIDEBAR_WIDTH, inner.height.max(1.0)),
+                LogicalSize::new(initial_sidebar_width, inner.height.max(1.0)),
             )?;
 
-            // Both WhatsApp and Telegram stay loaded so notifications arrive continuously.
             for svc in config.services.iter().filter(|s| s.enabled) {
                 let is_active = first_service.as_deref() == Some(svc.id.as_str());
                 create_service_webview(app.handle(), &window, svc, is_active)?;
             }
 
-            let services_for_resize = config.services.clone();
+            let app_for_events = app.handle().clone();
             let window_for_events = window.clone();
             window.on_window_event(move |event| match event {
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                    sync_layout(&window_for_events, &services_for_resize);
+                    sync_layout(&app_for_events);
                 }
                 WindowEvent::CloseRequested { api, .. } => {
                     // Hide to tray instead of exiting so services keep receiving messages.

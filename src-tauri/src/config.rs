@@ -15,42 +15,9 @@ pub struct ServiceConfig {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
     pub services: Vec<ServiceConfig>,
-}
-
-impl Default for AppConfig {
-    fn default() -> Self {
-        Self {
-            services: vec![
-                ServiceConfig {
-                    id: "whatsapp".into(),
-                    name: "WhatsApp".into(),
-                    short_label: "WA".into(),
-                    url: "https://web.whatsapp.com".into(),
-                    allowed_hosts: vec!["web.whatsapp.com".into(), "whatsapp.com".into()],
-                    // WhatsApp Web validates User-Agent strings on WebKitGTK.
-                    user_agent: Some(
-                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                            .into(),
-                    ),
-                    hibernate_after_minutes: None,
-                    enabled: true,
-                },
-                ServiceConfig {
-                    id: "telegram".into(),
-                    name: "Telegram".into(),
-                    short_label: "TG".into(),
-                    url: "https://web.telegram.org/k/".into(),
-                    allowed_hosts: vec!["web.telegram.org".into(), "telegram.org".into()],
-                    user_agent: None,
-                    hibernate_after_minutes: None,
-                    enabled: true,
-                },
-            ],
-        }
-    }
 }
 
 pub fn app_config_dir() -> PathBuf {
@@ -73,9 +40,42 @@ pub fn load_or_create_config() -> AppConfig {
     }
 
     let cfg = AppConfig::default();
-    let _ = fs::create_dir_all(&dir);
-    if let Ok(json) = serde_json::to_string_pretty(&cfg) {
-        let _ = fs::write(&path, json);
-    }
+    let _ = save_config(&cfg);
     cfg
+}
+
+pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
+    let dir = app_config_dir();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    fs::write(dir.join("config.json"), json).map_err(|e| e.to_string())
+}
+
+pub fn unique_service_id(name: &str, existing: &[ServiceConfig]) -> String {
+    let mut base = String::new();
+    let mut last_dash = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            base.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !base.is_empty() {
+            base.push('-');
+            last_dash = true;
+        }
+    }
+    let base = base.trim_matches('-');
+    let base = if base.is_empty() { "app" } else { base };
+
+    if !existing.iter().any(|s| s.id == base) {
+        return base.to_string();
+    }
+
+    let mut n = 2;
+    loop {
+        let candidate = format!("{base}-{n}");
+        if !existing.iter().any(|s| s.id == candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
 }
