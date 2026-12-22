@@ -96,6 +96,11 @@ body {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
+.layout[data-layout="top"] .service-btn.split-secondary {
+  background: var(--surface);
+  box-shadow: inset 0 -2px 0 #22d3ee;
+}
+
 .layout[data-layout="top"] .service-btn svg {
   width: 16px;
   height: 16px;
@@ -202,6 +207,11 @@ body {
 .layout[data-layout="side"] .service-btn.active {
   background: var(--bg-active);
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.layout[data-layout="side"] .service-btn.split-secondary {
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 #22d3ee;
 }
 
 .layout[data-layout="side"] .service-btn svg {

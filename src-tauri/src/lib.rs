@@ -29,10 +29,16 @@ const TRAY_ID: &str = "main-tray";
 struct AppState {
     config: Mutex<AppConfig>,
     active_service: Mutex<Option<String>>,
+    secondary_service: Mutex<Option<String>>,
     panel_expanded: Mutex<bool>,
     unread_counts: Mutex<HashMap<String, u32>>,
     hibernated: Mutex<HashSet<String>>,
     last_active: Mutex<HashMap<String, Instant>>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct SplitStatePayload {
+    secondary_id: Option<String>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -454,12 +460,24 @@ fn content_bounds(window: &tauri::Window, layout: &str) -> (LogicalPosition<f64>
     }
 }
 
+fn emit_split_state(app: &AppHandle) {
+    let secondary_id = app
+        .state::<AppState>()
+        .secondary_service
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let _ = app.emit_to(SIDEBAR_LABEL, "split-changed", SplitStatePayload { secondary_id });
+}
+
 fn sync_layout(app: &AppHandle) {
     let Some(window) = app.get_window(MAIN_WINDOW_LABEL) else {
         return;
     };
     let state = app.state::<AppState>();
     let expanded = state.panel_expanded.lock().map(|g| *g).unwrap_or(false);
+    let active_id = state.active_service.lock().ok().and_then(|g| g.clone());
+    let secondary_id = state.secondary_service.lock().ok().and_then(|g| g.clone());
     let (layout, services) = state
         .config
         .lock()
@@ -481,10 +499,37 @@ fn sync_layout(app: &AppHandle) {
     }
 
     let (pos, size) = content_bounds(&window, &layout);
-    for svc in services.iter().filter(|s| s.enabled) {
-        if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
-            let _ = wv.set_position(pos);
-            let _ = wv.set_size(size);
+    let split_active = secondary_id
+        .as_deref()
+        .is_some_and(|sec| active_id.as_deref() != Some(sec));
+
+    if split_active {
+        let half_w = ((size.width - 2.0) / 2.0).max(1.0);
+        let left_pos = pos;
+        let left_size = LogicalSize::new(half_w, size.height);
+        let right_pos = LogicalPosition::new(pos.x + half_w + 2.0, pos.y);
+        let right_size = LogicalSize::new((size.width - half_w - 2.0).max(1.0), size.height);
+
+        for svc in services.iter().filter(|s| s.enabled) {
+            if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
+                if active_id.as_deref() == Some(svc.id.as_str()) {
+                    let _ = wv.set_position(left_pos);
+                    let _ = wv.set_size(left_size);
+                } else if secondary_id.as_deref() == Some(svc.id.as_str()) {
+                    let _ = wv.set_position(right_pos);
+                    let _ = wv.set_size(right_size);
+                } else {
+                    let _ = wv.set_position(pos);
+                    let _ = wv.set_size(size);
+                }
+            }
+        }
+    } else {
+        for svc in services.iter().filter(|s| s.enabled) {
+            if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
+                let _ = wv.set_position(pos);
+                let _ = wv.set_size(size);
+            }
         }
     }
 }
@@ -496,6 +541,7 @@ fn apply_visibility(app: &AppHandle) {
     let state = app.state::<AppState>();
     let expanded = state.panel_expanded.lock().map(|g| *g).unwrap_or(false);
     let active_id = state.active_service.lock().ok().and_then(|g| g.clone());
+    let secondary_id = state.secondary_service.lock().ok().and_then(|g| g.clone());
     let services = state
         .config
         .lock()
@@ -506,9 +552,13 @@ fn apply_visibility(app: &AppHandle) {
 
     for svc in services.iter().filter(|s| s.enabled) {
         if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
-            if !expanded && active_id.as_deref() == Some(svc.id.as_str()) {
+            let is_primary = active_id.as_deref() == Some(svc.id.as_str());
+            let is_secondary = secondary_id.as_deref() == Some(svc.id.as_str());
+            if !expanded && (is_primary || is_secondary) {
                 let _ = wv.show();
-                let _ = wv.set_focus();
+                if is_primary {
+                    let _ = wv.set_focus();
+                }
             } else {
                 let _ = wv.hide();
             }
@@ -602,6 +652,25 @@ fn perform_hibernate(app: &AppHandle, service_id: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .insert(service_id.to_string());
 
+    let cleared_split = state
+        .secondary_service
+        .lock()
+        .ok()
+        .map(|mut sec| {
+            if sec.as_deref() == Some(service_id) {
+                *sec = None;
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false);
+
+    if cleared_split {
+        apply_visibility(app);
+        emit_split_state(app);
+    }
+
     let _ = app.emit_to(
         SIDEBAR_LABEL,
         "service-hibernated",
@@ -647,6 +716,14 @@ fn perform_remove(app: &AppHandle, service_id: &str) -> Result<Option<String>, S
     };
     update_taskbar_and_tray(app, total);
 
+    let mut secondary = state.secondary_service.lock().map_err(|e| e.to_string())?;
+    let mut split_changed = false;
+    if secondary.as_deref() == Some(service_id) {
+        *secondary = None;
+        split_changed = true;
+    }
+    drop(secondary);
+
     let mut active = state.active_service.lock().map_err(|e| e.to_string())?;
     if active.as_deref() == Some(service_id) {
         *active = next_service.clone();
@@ -656,6 +733,9 @@ fn perform_remove(app: &AppHandle, service_id: &str) -> Result<Option<String>, S
 
     if !has_any {
         *state.panel_expanded.lock().map_err(|e| e.to_string())? = true;
+    }
+    if split_changed {
+        emit_split_state(app);
     }
     apply_visibility(app);
 
@@ -669,6 +749,87 @@ fn perform_remove(app: &AppHandle, service_id: &str) -> Result<Option<String>, S
     );
 
     Ok(next_service)
+}
+
+fn perform_set_split(app: &AppHandle, secondary_id: Option<String>) -> Result<Option<String>, String> {
+    let state = app.state::<AppState>();
+    let active_id = state.active_service.lock().ok().and_then(|g| g.clone());
+
+    let next_secondary = match secondary_id {
+        Some(id) if active_id.as_deref() == Some(id.as_str()) => None,
+        Some(id) => {
+            let target = state
+                .config
+                .lock()
+                .map_err(|e| e.to_string())?
+                .services
+                .iter()
+                .find(|s| s.id == id && s.enabled)
+                .cloned();
+            let Some(target) = target else {
+                return Err(format!("Serviço '{id}' não encontrado"));
+            };
+            if let Ok(mut last) = state.last_active.lock() {
+                last.insert(target.id.clone(), Instant::now());
+            }
+            let was_hibernated = state
+                .hibernated
+                .lock()
+                .map(|mut h| h.remove(&target.id))
+                .unwrap_or(false);
+            if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+                if window.get_webview(&service_label(&target.id)).is_none() {
+                    create_service_webview(app, &window, &target, true)?;
+                }
+            }
+            if was_hibernated {
+                let _ = app.emit_to(
+                    SIDEBAR_LABEL,
+                    "service-hibernated",
+                    HibernatedPayload {
+                        service_id: target.id.clone(),
+                        hibernated: false,
+                    },
+                );
+            }
+            Some(target.id)
+        }
+        None => None,
+    };
+
+    *state.secondary_service.lock().map_err(|e| e.to_string())? = next_secondary.clone();
+    *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
+    apply_visibility(app);
+    emit_split_state(app);
+    Ok(next_secondary)
+}
+
+fn perform_toggle_split(app: &AppHandle) -> Result<Option<String>, String> {
+    let (active_id, current_secondary, fallback_id) = {
+        let state = app.state::<AppState>();
+        let active = state.active_service.lock().ok().and_then(|g| g.clone());
+        let sec = state.secondary_service.lock().ok().and_then(|g| g.clone());
+        let fallback = state
+            .config
+            .lock()
+            .ok()
+            .and_then(|cfg| {
+                cfg.services
+                    .iter()
+                    .filter(|s| s.enabled && active.as_deref() != Some(s.id.as_str()))
+                    .map(|s| s.id.clone())
+                    .next()
+            });
+        (active, sec, fallback)
+    };
+
+    if current_secondary.is_some() {
+        return perform_set_split(app, None);
+    }
+    if active_id.is_none() || fallback_id.is_none() {
+        return Ok(None);
+    }
+    perform_set_split(app, fallback_id)
 }
 
 fn perform_switch(app: &AppHandle, service_id: &str) -> Result<(), String> {
@@ -693,6 +854,24 @@ fn perform_switch(app: &AppHandle, service_id: &str) -> Result<(), String> {
 
     *state.active_service.lock().map_err(|e| e.to_string())? = Some(target.id.clone());
     *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
+
+    let cleared_split = state
+        .secondary_service
+        .lock()
+        .ok()
+        .map(|mut sec| {
+            if sec.as_deref() == Some(target.id.as_str()) {
+                *sec = None;
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false);
+    if cleared_split {
+        emit_split_state(app);
+    }
+
     sync_layout(app);
 
     let was_hibernated = state
@@ -849,6 +1028,23 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
         let svc_id = svc_id.to_string();
         tauri::async_runtime::spawn(async move {
             let _ = perform_switch(&app_clone, &svc_id);
+        });
+    } else if let Some(svc_id) = id.strip_prefix("ctx-split:") {
+        let app_clone = app.clone();
+        let svc_id = svc_id.to_string();
+        tauri::async_runtime::spawn(async move {
+            let current = app_clone
+                .state::<AppState>()
+                .secondary_service
+                .lock()
+                .ok()
+                .and_then(|g| g.clone());
+            let next = if current.as_deref() == Some(svc_id.as_str()) {
+                None
+            } else {
+                Some(svc_id)
+            };
+            let _ = perform_set_split(&app_clone, next);
         });
     } else if let Some(svc_id) = id.strip_prefix("ctx-remove:") {
         let _ = perform_remove(app, svc_id);
@@ -1031,6 +1227,13 @@ fn setup_webview_hooks(
                             }
                         }
                         let _ = app_clone.emit_to(SIDEBAR_LABEL, "open-palette", ());
+                    });
+                    let _ = args.SetHandled(true);
+                } else if vk == 0xDC {
+                    // Ctrl+\ -> toggle split view
+                    let app_clone = app_for_keys.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = perform_toggle_split(&app_clone);
                     });
                     let _ = args.SetHandled(true);
                 } else if vk == 0x52 {
@@ -1216,6 +1419,24 @@ fn set_panel_mode(app: AppHandle, state: State<'_, AppState>, expanded: bool) ->
     *state.panel_expanded.lock().map_err(|e| e.to_string())? = expanded;
     apply_visibility(&app);
     Ok(())
+}
+
+#[tauri::command]
+fn get_split_state(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    Ok(state.secondary_service.lock().map_err(|e| e.to_string())?.clone())
+}
+
+#[tauri::command]
+async fn set_split_service(
+    app: AppHandle,
+    service_id: Option<String>,
+) -> Result<Option<String>, String> {
+    perform_set_split(&app, service_id)
+}
+
+#[tauri::command]
+async fn toggle_split(app: AppHandle) -> Result<Option<String>, String> {
+    perform_toggle_split(&app)
 }
 
 #[tauri::command]
@@ -1532,6 +1753,34 @@ fn show_service_menu(
     }
     .map_err(|e| e.to_string())?;
 
+    let is_secondary = state
+        .secondary_service
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .as_deref()
+        == Some(service_id.as_str());
+    let is_active = state
+        .active_service
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .as_deref()
+        == Some(service_id.as_str());
+
+    let split_item = MenuItem::with_id(
+        &app,
+        format!("ctx-split:{service_id}"),
+        if is_secondary {
+            "Fechar split"
+        } else {
+            "Abrir ao lado (Split)"
+        },
+        !is_active,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
     let remove_item = MenuItem::with_id(
         &app,
         format!("ctx-remove:{service_id}"),
@@ -1541,8 +1790,11 @@ fn show_service_menu(
     )
     .map_err(|e| e.to_string())?;
 
-    let menu = Menu::with_items(&app, &[&reload_item, &mute_item, &toggle_item, &remove_item])
-        .map_err(|e| e.to_string())?;
+    let menu = Menu::with_items(
+        &app,
+        &[&reload_item, &mute_item, &toggle_item, &split_item, &remove_item],
+    )
+    .map_err(|e| e.to_string())?;
     window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
@@ -1578,6 +1830,7 @@ pub fn run() {
         .manage(AppState {
             config: Mutex::new(config.clone()),
             active_service: Mutex::new(first_service.clone()),
+            secondary_service: Mutex::new(None),
             panel_expanded: Mutex::new(start_expanded),
             unread_counts: Mutex::new(HashMap::new()),
             hibernated: Mutex::new(HashSet::new()),
@@ -1593,6 +1846,9 @@ pub fn run() {
             set_layout,
             set_dnd,
             toggle_mute_service,
+            get_split_state,
+            set_split_service,
+            toggle_split,
             set_panel_mode,
             switch_service,
             add_service,

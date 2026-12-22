@@ -109,6 +109,7 @@ const PRESETS = [
 
 let services = [];
 let activeId = null;
+let secondaryId = null;
 let panelOpen = false;
 let paletteOpen = false;
 let paletteIndex = 0;
@@ -157,14 +158,18 @@ function renderSidebar() {
 
   for (const service of services) {
     const isHibernated = hibernatedIds.has(service.id);
+    const isPrimary = !panelOpen && !paletteOpen && service.id === activeId;
+    const isSecondary = !panelOpen && !paletteOpen && service.id === secondaryId;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className =
       "service-btn" +
-      (!panelOpen && !paletteOpen && service.id === activeId ? " active" : "") +
+      (isPrimary ? " active" : "") +
+      (isSecondary ? " split-secondary" : "") +
       (isHibernated ? " hibernated" : "");
 
     const flags = [];
+    if (isSecondary) flags.push("split");
     if (isHibernated) flags.push("hibernado");
     if (service.muted) flags.push("silenciado");
     btn.title = flags.length > 0 ? `${service.name} (${flags.join(", ")})` : service.name;
@@ -215,6 +220,8 @@ function renderSidebar() {
     container.appendChild(btn);
   }
 
+  document.getElementById("btn-split").hidden = services.length < 2;
+  document.getElementById("btn-split").classList.toggle("active", Boolean(secondaryId));
   document.getElementById("btn-add").classList.toggle("active", panelOpen);
   document.getElementById("btn-reload").hidden = services.length === 0 || panelOpen;
 }
@@ -439,6 +446,19 @@ function buildPaletteItems(query) {
     });
   }
 
+  if (services.length >= 2) {
+    items.push({
+      label: secondaryId ? "Desativar Split View" : "Ativar Split View (lado a lado)",
+      hint: "Ctrl+\\",
+      action: async () => {
+        await closePalette(false);
+        secondaryId = await invoke("toggle_split");
+        panelOpen = false;
+        renderAll();
+      },
+    });
+  }
+
   items.push({
     label: "Adicionar / gerenciar aplicativos",
     hint: "Ação",
@@ -577,6 +597,7 @@ async function init() {
   services = await invoke("get_services");
   dndEnabled = await invoke("get_dnd");
   currentLayout = await invoke("get_layout");
+  secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
   renderAll();
@@ -595,6 +616,11 @@ async function init() {
   await listen("layout-changed", (event) => {
     currentLayout = event.payload === "side" ? "side" : "top";
     renderAll();
+  });
+
+  await listen("split-changed", (event) => {
+    secondaryId = event.payload?.secondary_id ?? null;
+    renderSidebar();
   });
 
   await listen("services-updated", (event) => {
@@ -656,6 +682,13 @@ async function init() {
   });
 
   document.getElementById("btn-palette").addEventListener("click", openPalette);
+
+  document.getElementById("btn-split").addEventListener("click", async () => {
+    if (services.length < 2) return;
+    secondaryId = await invoke("toggle_split");
+    panelOpen = false;
+    renderAll();
+  });
 
   document.getElementById("palette-backdrop").addEventListener("click", async (event) => {
     if (event.target.id === "palette-backdrop") {
@@ -738,6 +771,14 @@ async function init() {
     }
 
     if (!mod) return;
+
+    if (event.key === "\\" && services.length >= 2) {
+      event.preventDefault();
+      secondaryId = await invoke("toggle_split");
+      panelOpen = false;
+      renderAll();
+      return;
+    }
 
     if (event.key.toLowerCase() === "r" && activeId && !panelOpen) {
       event.preventDefault();
