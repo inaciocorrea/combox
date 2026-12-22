@@ -1,21 +1,34 @@
 mod config;
 
 use config::{load_or_create_config, service_data_dir, AppConfig, ServiceConfig};
+use std::collections::HashMap;
 use std::fs;
 use std::sync::Mutex;
 use tauri::{
-    webview::WebviewBuilder, window::WindowBuilder, AppHandle, LogicalPosition, LogicalSize,
-    Manager, State, WebviewUrl, WindowEvent,
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::WebviewBuilder,
+    window::WindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent,
 };
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 const SIDEBAR_WIDTH: f64 = 64.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const SIDEBAR_LABEL: &str = "sidebar";
+const TRAY_ID: &str = "main-tray";
 
 struct AppState {
     config: AppConfig,
     active_service: Mutex<Option<String>>,
+    unread_counts: Mutex<HashMap<String, u32>>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct UnreadPayload {
+    service_id: String,
+    count: u32,
 }
 
 fn service_label(service_id: &str) -> String {
@@ -29,6 +42,43 @@ fn is_allowed_url(url: &tauri::Url, allowed_hosts: &[String]) -> bool {
     allowed_hosts
         .iter()
         .any(|allowed| host == allowed || host.ends_with(&format!(".{allowed}")))
+}
+
+/// Extracts unread count from titles like "(3) WhatsApp", "(12) Telegram", or "[4] Chat".
+fn parse_unread_count(title: &str) -> u32 {
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        if let Some(start) = title.find(open) {
+            if let Some(end_offset) = title[start + 1..].find(close) {
+                let inside = title[start + 1..start + 1 + end_offset].trim();
+                let digits = inside.trim_end_matches('+');
+                if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(n) = digits.parse::<u32>() {
+                        return n;
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+
+fn update_tray_tooltip(app: &AppHandle, total: u32) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let tooltip = if total > 0 {
+            format!("Combox ({total} não lida{})", if total == 1 { "" } else { "s" })
+        } else {
+            "Combox".to_string()
+        };
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 fn content_bounds(window: &tauri::Window) -> (LogicalPosition<f64>, LogicalSize<f64>) {
@@ -60,6 +110,96 @@ fn sync_layout(window: &tauri::Window, services: &[ServiceConfig]) {
     }
 }
 
+fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, title: &str) {
+    let count = parse_unread_count(title);
+    let state = app.state::<AppState>();
+
+    let (previous, total) = {
+        let Ok(mut counts) = state.unread_counts.lock() else {
+            return;
+        };
+        let prev = counts.insert(service_id.to_string(), count).unwrap_or(0);
+        let sum: u32 = counts.values().sum();
+        (prev, sum)
+    };
+
+    if count == previous {
+        return;
+    }
+
+    let _ = app.emit_to(
+        SIDEBAR_LABEL,
+        "service-unread",
+        UnreadPayload {
+            service_id: service_id.to_string(),
+            count,
+        },
+    );
+    update_tray_tooltip(app, total);
+
+    // Notify natively when unread count rises while the window or service isn't active.
+    if count > previous {
+        let is_window_focused = app
+            .get_window(MAIN_WINDOW_LABEL)
+            .and_then(|w| w.is_focused().ok())
+            .unwrap_or(false);
+        let is_service_active = state
+            .active_service
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .as_deref()
+            == Some(service_id);
+
+        if !is_window_focused || !is_service_active {
+            let body = if count == 1 {
+                "1 mensagem não lida".to_string()
+            } else {
+                format!("{count} mensagens não lidas")
+            };
+            let _ = app
+                .notification()
+                .builder()
+                .title(service_name)
+                .body(body)
+                .show();
+        }
+    }
+}
+
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "Abrir Combox", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .menu(&menu)
+        .tooltip("Combox")
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    builder.build(app)?;
+    Ok(())
+}
+
 fn create_service_webview(
     app: &AppHandle,
     window: &tauri::Window,
@@ -71,7 +211,10 @@ fn create_service_webview(
 
     let parsed_url: tauri::Url = service.url.parse().map_err(|e| format!("{e}"))?;
     let allowed_hosts = service.allowed_hosts.clone();
-    let app_handle = app.clone();
+    let app_for_nav = app.clone();
+    let app_for_title = app.clone();
+    let svc_id = service.id.clone();
+    let svc_name = service.name.clone();
 
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
@@ -83,8 +226,11 @@ fn create_service_webview(
             if is_allowed_url(url, &allowed_hosts) {
                 return true;
             }
-            let _ = app_handle.opener().open_url(url.as_str(), None::<&str>);
+            let _ = app_for_nav.opener().open_url(url.as_str(), None::<&str>);
             false
+        })
+        .on_document_title_changed(move |_webview, title| {
+            handle_title_change(&app_for_title, &svc_id, &svc_name, &title);
         });
 
     if let Some(ua) = &service.user_agent {
@@ -168,10 +314,12 @@ pub fn run() {
         .map(|s| s.id.clone());
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
             config: config.clone(),
             active_service: Mutex::new(first_service.clone()),
+            unread_counts: Mutex::new(HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
             get_services,
@@ -179,6 +327,8 @@ pub fn run() {
             reload_service
         ])
         .setup(move |app| {
+            setup_tray(app.handle())?;
+
             let window = WindowBuilder::new(app, MAIN_WINDOW_LABEL)
                 .title("Combox")
                 .inner_size(1200.0, 800.0)
@@ -201,11 +351,17 @@ pub fn run() {
             }
 
             let services_for_resize = config.services.clone();
-            let window_for_resize = window.clone();
-            window.on_window_event(move |event| {
-                if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
-                    sync_layout(&window_for_resize, &services_for_resize);
+            let window_for_events = window.clone();
+            window.on_window_event(move |event| match event {
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    sync_layout(&window_for_events, &services_for_resize);
                 }
+                WindowEvent::CloseRequested { api, .. } => {
+                    // Hide to tray instead of exiting so services keep receiving messages.
+                    api.prevent_close();
+                    let _ = window_for_events.hide();
+                }
+                _ => {}
             });
 
             Ok(())
