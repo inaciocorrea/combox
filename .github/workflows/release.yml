@@ -51,12 +51,30 @@ jobs:
         with:
           workspaces: "./src-tauri -> target"
 
+      - name: Generate macOS icon (.icns)
+        if: matrix.platform == 'macos-latest'
+        run: |
+          mkdir -p combox.iconset
+          sips -z 16 16     src-tauri/icons/icon.png --out combox.iconset/icon_16x16.png
+          sips -z 32 32     src-tauri/icons/icon.png --out combox.iconset/icon_16x16@2x.png
+          sips -z 32 32     src-tauri/icons/icon.png --out combox.iconset/icon_32x32.png
+          sips -z 64 64     src-tauri/icons/icon.png --out combox.iconset/icon_32x32@2x.png
+          sips -z 128 128   src-tauri/icons/icon.png --out combox.iconset/icon_128x128.png
+          sips -z 256 256   src-tauri/icons/icon.png --out combox.iconset/icon_128x128@2x.png
+          sips -z 256 256   src-tauri/icons/icon.png --out combox.iconset/icon_256x256.png
+          sips -z 512 512   src-tauri/icons/icon.png --out combox.iconset/icon_256x256@2x.png
+          sips -z 512 512   src-tauri/icons/icon.png --out combox.iconset/icon_512x512.png
+          iconutil -c icns combox.iconset -o src-tauri/icons/icon.icns
+          rm -rf combox.iconset
+
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: ${{ matrix.args }}
+          tagName: "v__VERSION__"
           releaseName: "Combox v__VERSION__"
+          releaseBody: "Instaladores do Combox para Windows (.msi / .exe), Linux (.deb / .AppImage) e macOS (.dmg / .app)."
           releaseDraft: true
           prerelease: false
