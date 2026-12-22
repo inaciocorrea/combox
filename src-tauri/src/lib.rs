@@ -59,6 +59,7 @@ struct NewServiceInput {
     allowed_hosts: Option<Vec<String>>,
     user_agent: Option<String>,
     hibernate_after_minutes: Option<u64>,
+    notify_on_title_change: Option<bool>,
 }
 
 fn service_label(service_id: &str) -> String {
@@ -224,8 +225,20 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
     );
     update_tray_tooltip(app, total);
 
-    // Notify natively when unread count rises while the window or service isn't active.
-    if count > previous {
+    // Only send title-based fallback notifications when explicitly enabled for the service.
+    let should_notify_from_title = state
+        .config
+        .lock()
+        .ok()
+        .and_then(|cfg| {
+            cfg.services
+                .iter()
+                .find(|s| s.id == service_id)
+                .map(|s| s.notify_on_title_change)
+        })
+        .unwrap_or(false);
+
+    if count > previous && should_notify_from_title {
         let is_window_focused = app
             .get_window(MAIN_WINDOW_LABEL)
             .and_then(|w| w.is_focused().ok())
@@ -492,6 +505,36 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn allow_webview_notifications(webview: &tauri::Webview) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        },
+        PermissionRequestedEventHandler,
+    };
+
+    let _ = webview.with_webview(|platform_webview| unsafe {
+        let Ok(core) = platform_webview.controller().CoreWebView2() else {
+            return;
+        };
+        let handler = PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
+            if let Some(args) = args {
+                let mut kind = Default::default();
+                if args.PermissionKind(&mut kind).is_ok()
+                    && kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
+                {
+                    let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                }
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        let _ = core.add_PermissionRequested(&handler, &mut token);
+    });
+}
+
 fn create_service_webview(
     app: &AppHandle,
     window: &tauri::Window,
@@ -538,6 +581,9 @@ fn create_service_webview(
         eprintln!("[combox] erro ao criar webview '{}': {e}", service.id);
         e.to_string()
     })?;
+
+    #[cfg(target_os = "windows")]
+    allow_webview_notifications(&webview);
 
     if visible {
         let _ = webview.show();
@@ -631,6 +677,7 @@ async fn add_service(
         .filter(|s| !s.is_empty());
 
     let hibernate_after_minutes = input.hibernate_after_minutes.filter(|m| *m > 0);
+    let notify_on_title_change = input.notify_on_title_change.unwrap_or(false);
 
     let service = {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
@@ -644,6 +691,7 @@ async fn add_service(
             allowed_hosts,
             user_agent,
             hibernate_after_minutes,
+            notify_on_title_change,
             enabled: true,
         };
         cfg.services.push(svc.clone());

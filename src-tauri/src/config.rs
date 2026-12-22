@@ -14,6 +14,9 @@ pub struct ServiceConfig {
     pub user_agent: Option<String>,
     /// Keep `None` so notifications stay active in the background.
     pub hibernate_after_minutes: Option<u64>,
+    /// Fallback notification when unread count in `document.title` increases.
+    #[serde(default)]
+    pub notify_on_title_change: bool,
     pub enabled: bool,
 }
 

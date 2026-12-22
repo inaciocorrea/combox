@@ -433,6 +433,7 @@ async function init() {
       user_agent: document.getElementById("input-ua").value.trim() || null,
       hibernate_after_minutes:
         parsedHibernate && parsedHibernate > 0 ? parsedHibernate : null,
+      notify_on_title_change: document.getElementById("input-notify-title").checked,
     };
 
     try {
