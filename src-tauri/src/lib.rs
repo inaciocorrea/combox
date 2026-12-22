@@ -19,6 +19,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 const SIDEBAR_WIDTH: f64 = 64.0;
+const TOP_BAR_HEIGHT: f64 = 42.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const SIDEBAR_LABEL: &str = "sidebar";
 const TRAY_ID: &str = "main-tray";
@@ -335,15 +336,40 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
-fn content_bounds(window: &tauri::Window) -> (LogicalPosition<f64>, LogicalSize<f64>) {
+fn normalize_layout(raw: &str) -> String {
+    if raw.eq_ignore_ascii_case("side") {
+        "side".to_string()
+    } else {
+        "top".to_string()
+    }
+}
+
+fn current_layout(app: &AppHandle) -> String {
+    app.state::<AppState>()
+        .config
+        .lock()
+        .map(|cfg| normalize_layout(&cfg.layout))
+        .unwrap_or_else(|_| "top".to_string())
+}
+
+fn content_bounds(window: &tauri::Window, layout: &str) -> (LogicalPosition<f64>, LogicalSize<f64>) {
     let scale = window.scale_factor().unwrap_or(1.0);
     let inner = window.inner_size().unwrap_or_default().to_logical::<f64>(scale);
-    let width = (inner.width - SIDEBAR_WIDTH).max(1.0);
-    let height = inner.height.max(1.0);
-    (
-        LogicalPosition::new(SIDEBAR_WIDTH, 0.0),
-        LogicalSize::new(width, height),
-    )
+    if layout == "side" {
+        let width = (inner.width - SIDEBAR_WIDTH).max(1.0);
+        let height = inner.height.max(1.0);
+        (
+            LogicalPosition::new(SIDEBAR_WIDTH, 0.0),
+            LogicalSize::new(width, height),
+        )
+    } else {
+        let width = inner.width.max(1.0);
+        let height = (inner.height - TOP_BAR_HEIGHT).max(1.0);
+        (
+            LogicalPosition::new(0.0, TOP_BAR_HEIGHT),
+            LogicalSize::new(width, height),
+        )
+    }
 }
 
 fn sync_layout(app: &AppHandle) {
@@ -352,26 +378,27 @@ fn sync_layout(app: &AppHandle) {
     };
     let state = app.state::<AppState>();
     let expanded = state.panel_expanded.lock().map(|g| *g).unwrap_or(false);
-    let services = state
+    let (layout, services) = state
         .config
         .lock()
-        .map(|g| g.services.clone())
-        .unwrap_or_default();
+        .map(|g| (normalize_layout(&g.layout), g.services.clone()))
+        .unwrap_or_else(|_| ("top".to_string(), Vec::new()));
 
     let scale = window.scale_factor().unwrap_or(1.0);
     let inner = window.inner_size().unwrap_or_default().to_logical::<f64>(scale);
 
     if let Some(sidebar) = window.get_webview(SIDEBAR_LABEL) {
-        let width = if expanded {
-            inner.width.max(1.0)
-        } else {
-            SIDEBAR_WIDTH
-        };
         let _ = sidebar.set_position(LogicalPosition::new(0.0, 0.0));
-        let _ = sidebar.set_size(LogicalSize::new(width, inner.height.max(1.0)));
+        if expanded {
+            let _ = sidebar.set_size(LogicalSize::new(inner.width.max(1.0), inner.height.max(1.0)));
+        } else if layout == "side" {
+            let _ = sidebar.set_size(LogicalSize::new(SIDEBAR_WIDTH, inner.height.max(1.0)));
+        } else {
+            let _ = sidebar.set_size(LogicalSize::new(inner.width.max(1.0), TOP_BAR_HEIGHT));
+        }
     }
 
-    let (pos, size) = content_bounds(&window);
+    let (pos, size) = content_bounds(&window, &layout);
     for svc in services.iter().filter(|s| s.enabled) {
         if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
             let _ = wv.set_position(pos);
@@ -850,7 +877,8 @@ fn create_service_webview(
     let svc_id = service.id.clone();
     let svc_name = service.name.clone();
 
-    let (pos, size) = content_bounds(window);
+    let layout = current_layout(app);
+    let (pos, size) = content_bounds(window, &layout);
 
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
@@ -910,6 +938,26 @@ fn get_services(state: State<'_, AppState>) -> Result<Vec<ServiceConfig>, String
 #[tauri::command]
 fn get_dnd(state: State<'_, AppState>) -> Result<bool, String> {
     Ok(state.config.lock().map_err(|e| e.to_string())?.dnd)
+}
+
+#[tauri::command]
+fn get_layout(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(normalize_layout(
+        &state.config.lock().map_err(|e| e.to_string())?.layout,
+    ))
+}
+
+#[tauri::command]
+fn set_layout(app: AppHandle, state: State<'_, AppState>, layout: String) -> Result<String, String> {
+    let normalized = normalize_layout(&layout);
+    {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.layout = normalized.clone();
+        save_config(&cfg)?;
+    }
+    sync_layout(&app);
+    let _ = app.emit_to(SIDEBAR_LABEL, "layout-changed", normalized.clone());
+    Ok(normalized)
 }
 
 #[tauri::command]
@@ -1258,6 +1306,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_services,
             get_dnd,
+            get_layout,
+            set_layout,
             set_dnd,
             toggle_mute_service,
             set_panel_mode,
@@ -1283,16 +1333,15 @@ pub fn run() {
             let sidebar = WebviewBuilder::new(SIDEBAR_LABEL, WebviewUrl::App("index.html".into()));
             let scale = window.scale_factor().unwrap_or(1.0);
             let inner = window.inner_size()?.to_logical::<f64>(scale);
-            let initial_sidebar_width = if start_expanded {
-                inner.width.max(1.0)
+            let initial_layout = normalize_layout(&config.layout);
+            let initial_size = if start_expanded {
+                LogicalSize::new(inner.width.max(1.0), inner.height.max(1.0))
+            } else if initial_layout == "side" {
+                LogicalSize::new(SIDEBAR_WIDTH, inner.height.max(1.0))
             } else {
-                SIDEBAR_WIDTH
+                LogicalSize::new(inner.width.max(1.0), TOP_BAR_HEIGHT)
             };
-            window.add_child(
-                sidebar,
-                LogicalPosition::new(0.0, 0.0),
-                LogicalSize::new(initial_sidebar_width, inner.height.max(1.0)),
-            )?;
+            window.add_child(sidebar, LogicalPosition::new(0.0, 0.0), initial_size)?;
 
             for svc in config.services.iter().filter(|s| s.enabled) {
                 let is_active = first_service.as_deref() == Some(svc.id.as_str());

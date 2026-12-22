@@ -110,9 +110,13 @@ const PRESETS = [
 let services = [];
 let activeId = null;
 let panelOpen = false;
+let paletteOpen = false;
+let paletteIndex = 0;
+let paletteItems = [];
 let selectedPresetKey = null;
 let editingServiceId = null;
 let dndEnabled = false;
+let currentLayout = "top";
 const unreadCounts = new Map();
 const hibernatedIds = new Set();
 
@@ -146,6 +150,8 @@ function getSelectedPreset() {
 }
 
 function renderSidebar() {
+  document.getElementById("layout").dataset.layout = currentLayout;
+
   const container = document.getElementById("services");
   container.innerHTML = "";
 
@@ -155,7 +161,7 @@ function renderSidebar() {
     btn.type = "button";
     btn.className =
       "service-btn" +
-      (!panelOpen && service.id === activeId ? " active" : "") +
+      (!panelOpen && !paletteOpen && service.id === activeId ? " active" : "") +
       (isHibernated ? " hibernated" : "");
 
     const flags = [];
@@ -165,10 +171,19 @@ function renderSidebar() {
 
     const icon = getIconMarkup(service);
     if (icon) {
-      btn.innerHTML = icon;
+      const iconSpan = document.createElement("span");
+      iconSpan.innerHTML = icon;
+      btn.appendChild(iconSpan.firstElementChild);
     } else {
-      btn.textContent = service.short_label || getInitials(service.name);
+      const fallback = document.createElement("span");
+      fallback.textContent = service.short_label || getInitials(service.name);
+      btn.appendChild(fallback);
     }
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "service-name";
+    nameSpan.textContent = service.name;
+    btn.appendChild(nameSpan);
 
     const count = unreadCounts.get(service.id) || 0;
     if (count > 0) {
@@ -187,6 +202,7 @@ function renderSidebar() {
     btn.addEventListener("click", async () => {
       activeId = service.id;
       panelOpen = false;
+      paletteOpen = false;
       renderAll();
       await invoke("switch_service", { serviceId: service.id });
     });
@@ -370,6 +386,11 @@ function renderDndButton() {
   btn.textContent = dndEnabled ? "Não perturbe: ON" : "Não perturbe";
 }
 
+function renderLayoutButton() {
+  const btn = document.getElementById("btn-layout");
+  btn.textContent = currentLayout === "side" ? "Layout: Lateral" : "Layout: Topo";
+}
+
 function renderPanel() {
   const panel = document.getElementById("panel");
   panel.hidden = !panelOpen;
@@ -388,14 +409,136 @@ function renderPanel() {
       : "Escolha um preset ou informe a URL de qualquer versão web.";
   document.getElementById("btn-close-panel").hidden = isEmpty;
 
+  renderLayoutButton();
   renderDndButton();
   renderPresets();
   renderInstalledList();
 }
 
+function buildPaletteItems(query) {
+  const q = query.trim().toLowerCase();
+  const items = [];
+
+  for (let i = 0; i < services.length; i += 1) {
+    const svc = services[i];
+    const hint = i < 9 ? `Ctrl+${i + 1}` : "Abrir";
+    items.push({
+      label: svc.name,
+      hint,
+      action: async () => {
+        activeId = svc.id;
+        panelOpen = false;
+        await closePalette(false);
+        await invoke("switch_service", { serviceId: svc.id });
+      },
+    });
+  }
+
+  items.push({
+    label: "Adicionar / gerenciar aplicativos",
+    hint: "Ação",
+    action: async () => {
+      paletteOpen = false;
+      await openPanel();
+    },
+  });
+
+  items.push({
+    label: dndEnabled ? "Desativar Não perturbe" : "Ativar Não perturbe",
+    hint: "Notificações",
+    action: async () => {
+      dndEnabled = await invoke("set_dnd", { enabled: !dndEnabled });
+      await closePalette(true);
+    },
+  });
+
+  items.push({
+    label: currentLayout === "side" ? "Mudar para abas no topo" : "Mudar para barra lateral",
+    hint: "Layout",
+    action: async () => {
+      const next = currentLayout === "side" ? "top" : "side";
+      currentLayout = await invoke("set_layout", { layout: next });
+      await closePalette(true);
+    },
+  });
+
+  if (activeId) {
+    items.push({
+      label: "Recarregar aplicativo ativo",
+      hint: "Ctrl+R",
+      action: async () => {
+        await closePalette(true);
+        await invoke("reload_service", { serviceId: activeId });
+      },
+    });
+  }
+
+  if (!q) return items;
+  return items.filter(
+    (item) =>
+      item.label.toLowerCase().includes(q) || item.hint.toLowerCase().includes(q)
+  );
+}
+
+function renderPalette() {
+  const backdrop = document.getElementById("palette-backdrop");
+  backdrop.hidden = !paletteOpen;
+  if (!paletteOpen) return;
+
+  const list = document.getElementById("palette-list");
+  list.innerHTML = "";
+  const query = document.getElementById("palette-input").value;
+  paletteItems = buildPaletteItems(query);
+  if (paletteIndex >= paletteItems.length) paletteIndex = 0;
+
+  if (paletteItems.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "palette-empty";
+    empty.textContent = "Nenhum resultado encontrado.";
+    list.appendChild(empty);
+    return;
+  }
+
+  paletteItems.forEach((item, index) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "palette-item" + (index === paletteIndex ? " active" : "");
+
+    const label = document.createElement("span");
+    label.textContent = item.label;
+
+    const hint = document.createElement("span");
+    hint.className = "palette-item-hint";
+    hint.textContent = item.hint;
+
+    btn.appendChild(label);
+    btn.appendChild(hint);
+    btn.addEventListener("click", item.action);
+    list.appendChild(btn);
+  });
+}
+
+async function openPalette() {
+  paletteOpen = true;
+  paletteIndex = 0;
+  document.getElementById("palette-input").value = "";
+  renderAll();
+  await invoke("set_panel_mode", { expanded: true });
+  document.getElementById("palette-input").focus();
+}
+
+async function closePalette(restorePanelState = true) {
+  paletteOpen = false;
+  renderAll();
+  if (restorePanelState && !panelOpen && services.length > 0) {
+    await invoke("set_panel_mode", { expanded: false });
+  }
+}
+
 function renderAll() {
   renderSidebar();
   renderPanel();
+  renderPalette();
 }
 
 function showError(message) {
@@ -428,6 +571,7 @@ async function closePanel() {
 async function init() {
   services = await invoke("get_services");
   dndEnabled = await invoke("get_dnd");
+  currentLayout = await invoke("get_layout");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
   renderAll();
@@ -440,6 +584,11 @@ async function init() {
 
   await listen("dnd-changed", (event) => {
     dndEnabled = Boolean(event.payload);
+    renderAll();
+  });
+
+  await listen("layout-changed", (event) => {
+    currentLayout = event.payload === "side" ? "side" : "top";
     renderAll();
   });
 
@@ -486,6 +635,25 @@ async function init() {
     renderAll();
   });
 
+  document.getElementById("btn-palette").addEventListener("click", openPalette);
+
+  document.getElementById("palette-backdrop").addEventListener("click", async (event) => {
+    if (event.target.id === "palette-backdrop") {
+      await closePalette(true);
+    }
+  });
+
+  document.getElementById("palette-input").addEventListener("input", () => {
+    paletteIndex = 0;
+    renderPalette();
+  });
+
+  document.getElementById("btn-layout").addEventListener("click", async () => {
+    const next = currentLayout === "side" ? "top" : "side";
+    currentLayout = await invoke("set_layout", { layout: next });
+    renderAll();
+  });
+
   document.getElementById("btn-dnd").addEventListener("click", async () => {
     dndEnabled = await invoke("set_dnd", { enabled: !dndEnabled });
     renderAll();
@@ -506,12 +674,49 @@ async function init() {
   });
 
   document.addEventListener("keydown", async (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+
+    if (mod && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (paletteOpen) {
+        await closePalette(true);
+      } else {
+        await openPalette();
+      }
+      return;
+    }
+
+    if (paletteOpen) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        await closePalette(true);
+        return;
+      }
+      if (event.key === "ArrowDown" && paletteItems.length > 0) {
+        event.preventDefault();
+        paletteIndex = (paletteIndex + 1) % paletteItems.length;
+        renderPalette();
+        return;
+      }
+      if (event.key === "ArrowUp" && paletteItems.length > 0) {
+        event.preventDefault();
+        paletteIndex = (paletteIndex - 1 + paletteItems.length) % paletteItems.length;
+        renderPalette();
+        return;
+      }
+      if (event.key === "Enter" && paletteItems[paletteIndex]) {
+        event.preventDefault();
+        await paletteItems[paletteIndex].action();
+        return;
+      }
+      return;
+    }
+
     if (event.key === "Escape" && panelOpen && services.length > 0) {
       await closePanel();
       return;
     }
 
-    const mod = event.ctrlKey || event.metaKey;
     if (!mod) return;
 
     if (event.key.toLowerCase() === "r" && activeId && !panelOpen) {

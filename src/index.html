@@ -7,10 +7,13 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div class="layout">
-      <aside class="sidebar" aria-label="Serviços">
+    <div id="layout" class="layout" data-layout="top">
+      <nav class="bar" aria-label="Serviços">
         <div id="services" class="services"></div>
-        <div class="sidebar-footer">
+        <div class="bar-actions">
+          <button id="btn-palette" class="cmd-btn" type="button" title="Busca rápida (Ctrl+K)">
+            Buscar <span>Ctrl+K</span>
+          </button>
           <button id="btn-add" class="icon-btn" type="button" title="Adicionar ou gerenciar aplicativos">
             +
           </button>
@@ -18,7 +21,7 @@
             ↻
           </button>
         </div>
-      </aside>
+      </nav>
 
       <main id="panel" class="panel" hidden>
         <div class="panel-inner">
@@ -30,6 +33,9 @@
               </p>
             </div>
             <div class="header-actions">
+              <button id="btn-layout" class="secondary-btn" type="button" title="Alternar posição da barra">
+                Layout: Topo
+              </button>
               <button id="btn-dnd" class="secondary-btn" type="button" title="Silenciar todas as notificações">
                 Não perturbe
               </button>
@@ -104,6 +110,19 @@
           </section>
         </div>
       </main>
+
+      <div id="palette-backdrop" class="palette-backdrop" hidden>
+        <div class="palette" role="dialog" aria-modal="true" aria-label="Busca rápida">
+          <input
+            id="palette-input"
+            class="palette-input"
+            type="text"
+            placeholder="Ir para aplicativo ou ação..."
+            autocomplete="off"
+          />
+          <div id="palette-list" class="palette-list"></div>
+        </div>
+      </div>
     </div>
 
     <script src="./main.js"></script>

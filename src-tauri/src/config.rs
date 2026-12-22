@@ -22,11 +22,27 @@ pub struct ServiceConfig {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+fn default_layout() -> String {
+    "top".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
     pub dnd: bool,
+    #[serde(default = "default_layout")]
+    pub layout: String,
     pub services: Vec<ServiceConfig>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            dnd: false,
+            layout: default_layout(),
+            services: Vec::new(),
+        }
+    }
 }
 
 pub fn app_config_dir() -> PathBuf {
