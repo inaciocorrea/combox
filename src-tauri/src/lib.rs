@@ -529,32 +529,85 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
 }
 
 #[cfg(target_os = "windows")]
-fn allow_webview_notifications(webview: &tauri::Webview) {
+fn setup_webview_notifications(webview: &tauri::Webview, app: AppHandle, service_name: String) {
     use webview2_com::{
+        take_pwstr,
         Microsoft::Web::WebView2::Win32::{
-            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+            ICoreWebView2_24, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
             COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         },
-        PermissionRequestedEventHandler,
+        NotificationReceivedEventHandler, PermissionRequestedEventHandler,
     };
+    use windows_core::{Interface, PWSTR};
 
-    let _ = webview.with_webview(|platform_webview| unsafe {
+    let _ = webview.with_webview(move |platform_webview| unsafe {
         let Ok(core) = platform_webview.controller().CoreWebView2() else {
             return;
         };
-        let handler = PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
-            if let Some(args) = args {
-                let mut kind = Default::default();
-                if args.PermissionKind(&mut kind).is_ok()
-                    && kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
-                {
-                    let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+
+        let permission_handler =
+            PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
+                if let Some(args) = args {
+                    let mut kind = Default::default();
+                    if args.PermissionKind(&mut kind).is_ok()
+                        && kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
+                    {
+                        let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                    }
                 }
-            }
-            Ok(())
-        }));
-        let mut token = 0i64;
-        let _ = core.add_PermissionRequested(&handler, &mut token);
+                Ok(())
+            }));
+        let mut permission_token = 0i64;
+        let _ = core.add_PermissionRequested(&permission_handler, &mut permission_token);
+
+        if let Ok(core_24) = core.cast::<ICoreWebView2_24>() {
+            let notif_handler = NotificationReceivedEventHandler::create(Box::new(
+                move |_sender, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    let Ok(notification) = args.Notification() else {
+                        return Ok(());
+                    };
+
+                    let mut raw_title = PWSTR::null();
+                    let title = if notification.Title(&mut raw_title).is_ok() {
+                        take_pwstr(raw_title)
+                    } else {
+                        String::new()
+                    };
+
+                    let mut raw_body = PWSTR::null();
+                    let body = if notification.Body(&mut raw_body).is_ok() {
+                        take_pwstr(raw_body)
+                    } else {
+                        String::new()
+                    };
+
+                    let display_title = if title.trim().is_empty() {
+                        service_name.clone()
+                    } else {
+                        title
+                    };
+
+                    if let Err(e) = app
+                        .notification()
+                        .builder()
+                        .title(display_title)
+                        .body(body)
+                        .show()
+                    {
+                        eprintln!("[combox] erro ao encaminhar notificação: {e}");
+                    }
+
+                    let _ = notification.ReportShown();
+                    let _ = args.SetHandled(true);
+                    Ok(())
+                },
+            ));
+            let mut notif_token = 0i64;
+            let _ = core_24.add_NotificationReceived(&notif_handler, &mut notif_token);
+        }
     });
 }
 
@@ -606,7 +659,7 @@ fn create_service_webview(
     })?;
 
     #[cfg(target_os = "windows")]
-    allow_webview_notifications(&webview);
+    setup_webview_notifications(&webview, app.clone(), service.name.clone());
 
     if visible {
         let _ = webview.show();
