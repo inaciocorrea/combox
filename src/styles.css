@@ -87,6 +87,14 @@ body {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
+.service-btn.hibernated {
+  opacity: 0.45;
+}
+
+.service-btn.hibernated:hover {
+  opacity: 0.85;
+}
+
 .service-btn svg {
   width: 24px;
   height: 24px;

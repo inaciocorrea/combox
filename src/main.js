@@ -112,6 +112,7 @@ let activeId = null;
 let panelOpen = false;
 let selectedPresetKey = null;
 const unreadCounts = new Map();
+const hibernatedIds = new Set();
 
 function getInitials(name) {
   return name
@@ -147,10 +148,14 @@ function renderSidebar() {
   container.innerHTML = "";
 
   for (const service of services) {
+    const isHibernated = hibernatedIds.has(service.id);
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "service-btn" + (!panelOpen && service.id === activeId ? " active" : "");
-    btn.title = service.name;
+    btn.className =
+      "service-btn" +
+      (!panelOpen && service.id === activeId ? " active" : "") +
+      (isHibernated ? " hibernated" : "");
+    btn.title = isHibernated ? `${service.name} (hibernado)` : service.name;
 
     const icon = getIconMarkup(service);
     if (icon) {
@@ -172,6 +177,11 @@ function renderSidebar() {
       panelOpen = false;
       renderAll();
       await invoke("switch_service", { serviceId: service.id });
+    });
+
+    btn.addEventListener("contextmenu", async (event) => {
+      event.preventDefault();
+      await invoke("show_service_menu", { serviceId: service.id });
     });
 
     container.appendChild(btn);
@@ -247,7 +257,10 @@ function renderInstalledList() {
 
     const url = document.createElement("div");
     url.className = "installed-url";
-    url.textContent = service.url;
+    const hib = service.hibernate_after_minutes
+      ? ` · hiberna em ${service.hibernate_after_minutes} min`
+      : "";
+    url.textContent = service.url + hib;
 
     meta.appendChild(name);
     meta.appendChild(url);
@@ -337,6 +350,28 @@ async function init() {
     renderSidebar();
   });
 
+  await listen("service-hibernated", (event) => {
+    const { service_id, hibernated } = event.payload;
+    if (hibernated) {
+      hibernatedIds.add(service_id);
+    } else {
+      hibernatedIds.delete(service_id);
+    }
+    renderSidebar();
+  });
+
+  await listen("service-removed", (event) => {
+    const { service_id, next_id } = event.payload;
+    services = services.filter((s) => s.id !== service_id);
+    unreadCounts.delete(service_id);
+    hibernatedIds.delete(service_id);
+    activeId = next_id ?? null;
+    if (services.length === 0) {
+      panelOpen = true;
+    }
+    renderAll();
+  });
+
   document.getElementById("btn-add").addEventListener("click", async () => {
     if (panelOpen) {
       await closePanel();
@@ -355,6 +390,26 @@ async function init() {
   document.addEventListener("keydown", async (event) => {
     if (event.key === "Escape" && panelOpen && services.length > 0) {
       await closePanel();
+      return;
+    }
+
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod) return;
+
+    if (event.key.toLowerCase() === "r" && activeId && !panelOpen) {
+      event.preventDefault();
+      await invoke("reload_service", { serviceId: activeId });
+      return;
+    }
+
+    const num = Number.parseInt(event.key, 10);
+    if (num >= 1 && num <= 9 && num <= services.length) {
+      event.preventDefault();
+      const target = services[num - 1];
+      activeId = target.id;
+      panelOpen = false;
+      renderAll();
+      await invoke("switch_service", { serviceId: target.id });
     }
   });
 
@@ -367,6 +422,8 @@ async function init() {
 
     const preset = getSelectedPreset();
     const url = document.getElementById("input-url").value.trim();
+    const rawHibernate = document.getElementById("input-hibernate").value.trim();
+    const parsedHibernate = rawHibernate ? Number.parseInt(rawHibernate, 10) : null;
     const input = {
       name: document.getElementById("input-name").value.trim(),
       short_label: document.getElementById("input-label").value.trim() || null,
@@ -374,6 +431,8 @@ async function init() {
       url,
       allowed_hosts: preset?.allowed_hosts || null,
       user_agent: document.getElementById("input-ua").value.trim() || null,
+      hibernate_after_minutes:
+        parsedHibernate && parsedHibernate > 0 ? parsedHibernate : null,
     };
 
     try {

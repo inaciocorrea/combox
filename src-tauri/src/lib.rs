@@ -4,11 +4,12 @@ use config::{
     load_or_create_config, save_config, service_data_dir, unique_service_id, AppConfig,
     ServiceConfig,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{ContextMenu, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::WebviewBuilder,
     window::WindowBuilder,
@@ -27,12 +28,26 @@ struct AppState {
     active_service: Mutex<Option<String>>,
     panel_expanded: Mutex<bool>,
     unread_counts: Mutex<HashMap<String, u32>>,
+    hibernated: Mutex<HashSet<String>>,
+    last_active: Mutex<HashMap<String, Instant>>,
 }
 
 #[derive(Clone, serde::Serialize)]
 struct UnreadPayload {
     service_id: String,
     count: u32,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct HibernatedPayload {
+    service_id: String,
+    hibernated: bool,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct RemovedPayload {
+    service_id: String,
+    next_id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -43,6 +58,7 @@ struct NewServiceInput {
     url: String,
     allowed_hosts: Option<Vec<String>>,
     user_agent: Option<String>,
+    hibernate_after_minutes: Option<u64>,
 }
 
 fn service_label(service_id: &str) -> String {
@@ -239,6 +255,186 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
     }
 }
 
+fn perform_hibernate(app: &AppHandle, service_id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        if let Some(wv) = window.get_webview(&service_label(service_id)) {
+            wv.close().map_err(|e| e.to_string())?;
+        }
+    }
+
+    state
+        .hibernated
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(service_id.to_string());
+
+    let _ = app.emit_to(
+        SIDEBAR_LABEL,
+        "service-hibernated",
+        HibernatedPayload {
+            service_id: service_id.to_string(),
+            hibernated: true,
+        },
+    );
+    Ok(())
+}
+
+fn perform_remove(app: &AppHandle, service_id: &str) -> Result<Option<String>, String> {
+    let state = app.state::<AppState>();
+    let next_service = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.services.retain(|s| s.id != service_id);
+        save_config(&cfg)?;
+        cfg.services
+            .iter()
+            .find(|s| s.enabled)
+            .map(|s| s.id.clone())
+    };
+
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        if let Some(wv) = window.get_webview(&service_label(service_id)) {
+            let _ = wv.close();
+        }
+    }
+
+    if let Ok(mut hib) = state.hibernated.lock() {
+        hib.remove(service_id);
+    }
+    if let Ok(mut last) = state.last_active.lock() {
+        last.remove(service_id);
+    }
+
+    let total = {
+        let Ok(mut counts) = state.unread_counts.lock() else {
+            return Ok(next_service);
+        };
+        counts.remove(service_id);
+        counts.values().sum()
+    };
+    update_tray_tooltip(app, total);
+
+    let mut active = state.active_service.lock().map_err(|e| e.to_string())?;
+    if active.as_deref() == Some(service_id) {
+        *active = next_service.clone();
+    }
+    let has_any = next_service.is_some();
+    drop(active);
+
+    if !has_any {
+        *state.panel_expanded.lock().map_err(|e| e.to_string())? = true;
+    }
+    apply_visibility(app);
+
+    let _ = app.emit_to(
+        SIDEBAR_LABEL,
+        "service-removed",
+        RemovedPayload {
+            service_id: service_id.to_string(),
+            next_id: next_service.clone(),
+        },
+    );
+
+    Ok(next_service)
+}
+
+fn perform_switch(app: &AppHandle, service_id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let window = app
+        .get_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "Janela principal não encontrada".to_string())?;
+
+    let target = state
+        .config
+        .lock()
+        .map_err(|e| e.to_string())?
+        .services
+        .iter()
+        .find(|s| s.id == service_id && s.enabled)
+        .ok_or_else(|| format!("Serviço '{service_id}' não encontrado"))?
+        .clone();
+
+    if let Ok(mut last) = state.last_active.lock() {
+        last.insert(target.id.clone(), Instant::now());
+    }
+
+    *state.active_service.lock().map_err(|e| e.to_string())? = Some(target.id.clone());
+    *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
+    sync_layout(app);
+
+    let was_hibernated = state
+        .hibernated
+        .lock()
+        .map(|mut h| h.remove(&target.id))
+        .unwrap_or(false);
+
+    if window.get_webview(&service_label(&target.id)).is_none() {
+        create_service_webview(app, &window, &target, true)?;
+    }
+
+    if was_hibernated {
+        let _ = app.emit_to(
+            SIDEBAR_LABEL,
+            "service-hibernated",
+            HibernatedPayload {
+                service_id: target.id.clone(),
+                hibernated: false,
+            },
+        );
+    }
+
+    apply_visibility(app);
+    Ok(())
+}
+
+fn spawn_auto_hibernate_loop(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(60));
+        let candidates = {
+            let state = app.state::<AppState>();
+            let active = state.active_service.lock().ok().and_then(|g| g.clone());
+            let hibernated = state
+                .hibernated
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let last_active = state
+                .last_active
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let services = state
+                .config
+                .lock()
+                .map(|g| g.services.clone())
+                .unwrap_or_default();
+
+            services
+                .into_iter()
+                .filter_map(|svc| {
+                    let mins = svc.hibernate_after_minutes?;
+                    if !svc.enabled || mins == 0 {
+                        return None;
+                    }
+                    if active.as_deref() == Some(svc.id.as_str()) || hibernated.contains(&svc.id) {
+                        return None;
+                    }
+                    let last = last_active.get(&svc.id)?;
+                    if last.elapsed() >= Duration::from_secs(mins.saturating_mul(60)) {
+                        Some(svc.id)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+
+        for id in candidates {
+            let _ = perform_hibernate(&app, &id);
+        }
+    });
+}
+
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "Abrir Combox", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
@@ -248,11 +444,6 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .tooltip("Combox")
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => show_main_window(app),
-            "quit" => app.exit(0),
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -272,6 +463,35 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn handle_menu_event(app: &AppHandle, id: &str) {
+    if id == "show" {
+        show_main_window(app);
+        return;
+    }
+    if id == "quit" {
+        app.exit(0);
+        return;
+    }
+
+    if let Some(svc_id) = id.strip_prefix("ctx-reload:") {
+        if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+            if let Some(wv) = window.get_webview(&service_label(svc_id)) {
+                let _ = wv.eval("window.location.reload()");
+            }
+        }
+    } else if let Some(svc_id) = id.strip_prefix("ctx-hibernate:") {
+        let _ = perform_hibernate(app, svc_id);
+    } else if let Some(svc_id) = id.strip_prefix("ctx-wake:") {
+        let app_clone = app.clone();
+        let svc_id = svc_id.to_string();
+        tauri::async_runtime::spawn(async move {
+            let _ = perform_switch(&app_clone, &svc_id);
+        });
+    } else if let Some(svc_id) = id.strip_prefix("ctx-remove:") {
+        let _ = perform_remove(app, svc_id);
+    }
+}
+
 fn create_service_webview(
     app: &AppHandle,
     window: &tauri::Window,
@@ -286,14 +506,9 @@ fn create_service_webview(
     let app_for_nav = app.clone();
     let app_for_title = app.clone();
     let svc_id = service.id.clone();
-    let svc_id_nav = service.id.clone();
     let svc_name = service.name.clone();
 
     let (pos, size) = content_bounds(window);
-    eprintln!(
-        "[combox] criando webview '{}' em {} ({:?}, {:?}, visible={visible})",
-        svc_id, parsed_url, pos, size
-    );
 
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
@@ -305,7 +520,6 @@ fn create_service_webview(
             if is_allowed_url(url, &allowed_hosts) {
                 return true;
             }
-            eprintln!("[combox] '{}' abriu link externo: {}", svc_id_nav, url);
             let _ = app_for_nav.opener().open_url(url.as_str(), None::<&str>);
             false
         })
@@ -320,12 +534,10 @@ fn create_service_webview(
         }
     }
 
-    let webview = window
-        .add_child(builder, pos, size)
-        .map_err(|e| {
-            eprintln!("[combox] erro ao criar webview '{}': {e}", service.id);
-            e.to_string()
-        })?;
+    let webview = window.add_child(builder, pos, size).map_err(|e| {
+        eprintln!("[combox] erro ao criar webview '{}': {e}", service.id);
+        e.to_string()
+    })?;
 
     if visible {
         let _ = webview.show();
@@ -358,31 +570,8 @@ fn set_panel_mode(app: AppHandle, state: State<'_, AppState>, expanded: bool) ->
 }
 
 #[tauri::command]
-async fn switch_service(app: AppHandle, state: State<'_, AppState>, service_id: String) -> Result<(), String> {
-    let window = app
-        .get_window(MAIN_WINDOW_LABEL)
-        .ok_or_else(|| "Janela principal não encontrada".to_string())?;
-
-    let target = state
-        .config
-        .lock()
-        .map_err(|e| e.to_string())?
-        .services
-        .iter()
-        .find(|s| s.id == service_id && s.enabled)
-        .ok_or_else(|| format!("Serviço '{service_id}' não encontrado"))?
-        .clone();
-
-    *state.active_service.lock().map_err(|e| e.to_string())? = Some(target.id.clone());
-    *state.panel_expanded.lock().map_err(|e| e.to_string())? = false;
-    sync_layout(&app);
-
-    if window.get_webview(&service_label(&target.id)).is_none() {
-        create_service_webview(&app, &window, &target, true)?;
-    }
-
-    apply_visibility(&app);
-    Ok(())
+async fn switch_service(app: AppHandle, service_id: String) -> Result<(), String> {
+    perform_switch(&app, &service_id)
 }
 
 #[tauri::command]
@@ -441,6 +630,8 @@ async fn add_service(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let hibernate_after_minutes = input.hibernate_after_minutes.filter(|m| *m > 0);
+
     let service = {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
         let id = unique_service_id(&name, &cfg.services);
@@ -452,13 +643,17 @@ async fn add_service(
             url: parsed.to_string(),
             allowed_hosts,
             user_agent,
-            hibernate_after_minutes: None,
+            hibernate_after_minutes,
             enabled: true,
         };
         cfg.services.push(svc.clone());
         save_config(&cfg)?;
         svc
     };
+
+    if let Ok(mut last) = state.last_active.lock() {
+        last.insert(service.id.clone(), Instant::now());
+    }
 
     // Shrink the sidebar before adding the child WebView so WebView2 renders it immediately.
     *state.active_service.lock().map_err(|e| e.to_string())? = Some(service.id.clone());
@@ -475,49 +670,13 @@ async fn add_service(
 }
 
 #[tauri::command]
-fn remove_service(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    service_id: String,
-) -> Result<Option<String>, String> {
-    let next_service = {
-        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-        cfg.services.retain(|s| s.id != service_id);
-        save_config(&cfg)?;
-        cfg.services
-            .iter()
-            .find(|s| s.enabled)
-            .map(|s| s.id.clone())
-    };
+fn hibernate_service(app: AppHandle, service_id: String) -> Result<(), String> {
+    perform_hibernate(&app, &service_id)
+}
 
-    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
-        if let Some(wv) = window.get_webview(&service_label(&service_id)) {
-            let _ = wv.close();
-        }
-    }
-
-    let total = {
-        let Ok(mut counts) = state.unread_counts.lock() else {
-            return Ok(next_service);
-        };
-        counts.remove(&service_id);
-        counts.values().sum()
-    };
-    update_tray_tooltip(&app, total);
-
-    let mut active = state.active_service.lock().map_err(|e| e.to_string())?;
-    if active.as_deref() == Some(service_id.as_str()) {
-        *active = next_service.clone();
-    }
-    let has_any = next_service.is_some();
-    drop(active);
-
-    if !has_any {
-        *state.panel_expanded.lock().map_err(|e| e.to_string())? = true;
-    }
-    apply_visibility(&app);
-
-    Ok(next_service)
+#[tauri::command]
+fn remove_service(app: AppHandle, service_id: String) -> Result<Option<String>, String> {
+    perform_remove(&app, &service_id)
 }
 
 #[tauri::command]
@@ -531,6 +690,63 @@ fn reload_service(app: AppHandle, service_id: String) -> Result<(), String> {
     wv.eval("window.location.reload()").map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn show_service_menu(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    service_id: String,
+) -> Result<(), String> {
+    let window = app
+        .get_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "Janela principal não encontrada".to_string())?;
+    let is_hibernated = state
+        .hibernated
+        .lock()
+        .map(|h| h.contains(&service_id))
+        .unwrap_or(false);
+
+    let reload_item = MenuItem::with_id(
+        &app,
+        format!("ctx-reload:{service_id}"),
+        "Recarregar",
+        !is_hibernated,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let toggle_item = if is_hibernated {
+        MenuItem::with_id(
+            &app,
+            format!("ctx-wake:{service_id}"),
+            "Reativar",
+            true,
+            None::<&str>,
+        )
+    } else {
+        MenuItem::with_id(
+            &app,
+            format!("ctx-hibernate:{service_id}"),
+            "Hibernar",
+            true,
+            None::<&str>,
+        )
+    }
+    .map_err(|e| e.to_string())?;
+
+    let remove_item = MenuItem::with_id(
+        &app,
+        format!("ctx-remove:{service_id}"),
+        "Remover",
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let menu = Menu::with_items(&app, &[&reload_item, &toggle_item, &remove_item])
+        .map_err(|e| e.to_string())?;
+    window.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let config = load_or_create_config();
@@ -541,6 +757,12 @@ pub fn run() {
         .map(|s| s.id.clone());
     let start_expanded = first_service.is_none();
 
+    let mut initial_last_active = HashMap::new();
+    let now = Instant::now();
+    for svc in config.services.iter().filter(|s| s.enabled) {
+        initial_last_active.insert(svc.id.clone(), now);
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -549,14 +771,21 @@ pub fn run() {
             active_service: Mutex::new(first_service.clone()),
             panel_expanded: Mutex::new(start_expanded),
             unread_counts: Mutex::new(HashMap::new()),
+            hibernated: Mutex::new(HashSet::new()),
+            last_active: Mutex::new(initial_last_active),
+        })
+        .on_menu_event(|app, event| {
+            handle_menu_event(app, event.id.as_ref());
         })
         .invoke_handler(tauri::generate_handler![
             get_services,
             set_panel_mode,
             switch_service,
             add_service,
+            hibernate_service,
             remove_service,
-            reload_service
+            reload_service,
+            show_service_menu
         ])
         .setup(move |app| {
             setup_tray(app.handle())?;
@@ -599,6 +828,8 @@ pub fn run() {
                 }
                 _ => {}
             });
+
+            spawn_auto_hibernate_loop(app.handle().clone());
 
             Ok(())
         })
