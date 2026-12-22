@@ -37,6 +37,23 @@ cd src-tauri
 mise exec -- cargo run
 ```
 
+## Build e desenvolvimento com `Taskfile`
+
+O repositório inclui um `Taskfile.yml` (para [`go-task`](https://taskfile.dev/)) que funciona igual em Linux, macOS e Windows:
+
+```bash
+task dev            # roda em modo dev no SO atual
+task dev:wsl        # roda no WSLg sem erro de DMA-BUF/EGL
+task check          # valida compilação Rust
+task tools:tauri-cli # instala o tauri-cli v2
+task build          # gera instalador para o SO atual
+task build:linux    # .deb e .AppImage (no Linux)
+task build:windows  # .msi e .exe (no Windows)
+task build:macos    # .dmg e .app (no macOS)
+```
+
+Como o **Tauri 2** compila instaladores nativos em cada SO (principalmente macOS `.dmg` e Linux WebKitGTK), o build completo para os três sistemas é automatizado em `.github/workflows/release.yml` via **GitHub Actions** (disparo manual ou ao criar uma tag `v*`).
+
 ## Configuração de serviços
 
 O Combox inicia **vazio** na primeira execução e exibe a tela para adicionar aplicativos (presets prontos para WhatsApp, Telegram, Slack, Discord, Teams e Google Chat, além de URL personalizada).

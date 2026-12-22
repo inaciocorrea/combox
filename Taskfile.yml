@@ -1,0 +1,74 @@
+version: "3"
+
+vars:
+  TAURI_DIR: src-tauri
+
+tasks:
+  default:
+    desc: Lista os comandos disponíveis
+    cmds:
+      - task --list
+
+  dev:
+    desc: Executa o Combox em modo desenvolvimento no SO atual
+    dir: "{{.TAURI_DIR}}"
+    cmds:
+      - cargo run
+
+  dev:wsl:
+    desc: Executa no WSLg evitando erro de DMA-BUF/EGL do WebKitGTK
+    dir: "{{.TAURI_DIR}}"
+    env:
+      WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+    cmds:
+      - cargo run
+
+  check:
+    desc: Valida compilação Rust sem gerar binário final
+    dir: "{{.TAURI_DIR}}"
+    cmds:
+      - cargo check
+
+  build:
+    desc: Gera o instalador/binário release para o SO atual
+    dir: "{{.TAURI_DIR}}"
+    cmds:
+      - cargo tauri build
+
+  build:release:
+    desc: Gera apenas o binário release (sem precisar de tauri-cli)
+    dir: "{{.TAURI_DIR}}"
+    cmds:
+      - cargo build --release
+
+  build:linux:
+    desc: Gera pacotes Linux (.deb / .AppImage) — requer execução em Linux
+    platforms: [linux]
+    dir: "{{.TAURI_DIR}}"
+    cmds:
+      - cargo tauri build --bundles deb,appimage
+
+  build:windows:
+    desc: Gera instaladores Windows (.msi / .exe) — requer execução em Windows
+    platforms: [windows]
+    dir: "{{.TAURI_DIR}}"
+    cmds:
+      - cargo tauri build --bundles msi,nsis
+
+  build:macos:
+    desc: Gera pacote macOS (.dmg / .app) — requer execução em macOS
+    platforms: [darwin]
+    dir: "{{.TAURI_DIR}}"
+    cmds:
+      - cargo tauri build --bundles dmg,app
+
+  tools:tauri-cli:
+    desc: Instala o tauri-cli para empacotamento multiplataforma
+    cmds:
+      - cargo install tauri-cli --version "^2" --locked
+
+  clean:
+    desc: Remove artefatos de build Rust
+    dir: "{{.TAURI_DIR}}"
+    cmds:
+      - cargo clean
