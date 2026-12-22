@@ -17,11 +17,15 @@ pub struct ServiceConfig {
     /// Fallback notification when unread count in `document.title` increases.
     #[serde(default)]
     pub notify_on_title_change: bool,
+    #[serde(default)]
+    pub muted: bool,
     pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default)]
+    pub dnd: bool,
     pub services: Vec<ServiceConfig>,
 }
 

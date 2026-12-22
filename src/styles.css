@@ -101,6 +101,57 @@ body {
   display: block;
 }
 
+.mute-dot {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f5a524;
+  border: 2px solid var(--bg);
+}
+
+.secondary-btn.dnd-active {
+  background: rgba(245, 165, 36, 0.18);
+  color: #f5a524;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.installed-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mini-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--bg-hover);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, opacity 120ms ease;
+}
+
+.mini-btn:hover {
+  background: var(--bg-active);
+}
+
+.mini-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .badge {
   position: absolute;
   top: 2px;
@@ -311,12 +362,6 @@ h2 {
 .error {
   color: var(--danger);
   font-size: 13px;
-}
-
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 4px;
 }
 
 .primary-btn,

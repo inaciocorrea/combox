@@ -60,6 +60,21 @@ struct NewServiceInput {
     user_agent: Option<String>,
     hibernate_after_minutes: Option<u64>,
     notify_on_title_change: Option<bool>,
+    muted: Option<bool>,
+}
+
+#[derive(serde::Deserialize)]
+struct UpdateServiceInput {
+    id: String,
+    name: String,
+    short_label: Option<String>,
+    icon: Option<String>,
+    url: String,
+    allowed_hosts: Option<Vec<String>>,
+    user_agent: Option<String>,
+    hibernate_after_minutes: Option<u64>,
+    notify_on_title_change: Option<bool>,
+    muted: Option<bool>,
 }
 
 fn service_label(service_id: &str) -> String {
@@ -89,6 +104,41 @@ fn default_short_label(name: &str) -> String {
     }
 }
 
+fn normalize_url_and_hosts(
+    raw_url: &str,
+    input_hosts: Option<Vec<String>>,
+) -> Result<(String, Vec<String>), String> {
+    let trimmed = raw_url.trim();
+    let normalized_url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed: tauri::Url = normalized_url
+        .parse()
+        .map_err(|_| "URL inválida. Use algo como https://app.exemplo.com".to_string())?;
+
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "URL precisa conter um domínio válido.".to_string())?
+        .to_string();
+
+    let mut allowed_hosts = input_hosts
+        .unwrap_or_default()
+        .into_iter()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .collect::<Vec<_>>();
+    if allowed_hosts.is_empty() {
+        allowed_hosts.push(host.clone());
+        if let Some(root) = host.strip_prefix("www.") {
+            allowed_hosts.push(root.to_string());
+        }
+    }
+
+    Ok((parsed.to_string(), allowed_hosts))
+}
+
 /// Extracts unread count from titles like "(3) WhatsApp", "(12) Telegram", or "[4] Chat".
 fn parse_unread_count(title: &str) -> u32 {
     for (open, close) in [('(', ')'), ('[', ']')] {
@@ -107,15 +157,174 @@ fn parse_unread_count(title: &str) -> u32 {
     0
 }
 
-fn update_tray_tooltip(app: &AppHandle, total: u32) {
+fn is_notifications_suppressed(app: &AppHandle, service_id: &str) -> bool {
+    let state = app.state::<AppState>();
+    let Ok(cfg) = state.config.lock() else {
+        return false;
+    };
+    if cfg.dnd {
+        return true;
+    }
+    cfg.services
+        .iter()
+        .find(|s| s.id == service_id)
+        .map(|s| s.muted)
+        .unwrap_or(false)
+}
+
+fn total_unread(app: &AppHandle) -> u32 {
+    app.state::<AppState>()
+        .unread_counts
+        .lock()
+        .map(|counts| counts.values().sum())
+        .unwrap_or(0)
+}
+
+/// Generates a crisp circular red badge overlay (16x16 RGBA) for the Windows taskbar icon.
+#[cfg(target_os = "windows")]
+fn build_badge_overlay() -> tauri::image::Image<'static> {
+    let size: usize = 16;
+    let mut rgba = vec![0u8; size * size * 4];
+    let center = (size as f32 - 1.0) / 2.0;
+    let radius = 6.5f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= radius + 0.8 {
+                let alpha = if dist <= radius - 0.3 {
+                    255u8
+                } else {
+                    (((radius + 0.8 - dist) / 1.1).clamp(0.0, 1.0) * 255.0) as u8
+                };
+                let idx = (y * size + x) * 4;
+                rgba[idx] = 229; // #e5484d
+                rgba[idx + 1] = 72;
+                rgba[idx + 2] = 77;
+                rgba[idx + 3] = alpha;
+            }
+        }
+    }
+
+    tauri::image::Image::new_owned(rgba, size as u32, size as u32)
+}
+
+fn update_taskbar_and_tray(app: &AppHandle, total: u32) {
+    let dnd = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|cfg| cfg.dnd)
+        .unwrap_or(false);
+
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let tooltip = if total > 0 {
-            format!("Combox ({total} não lida{})", if total == 1 { "" } else { "s" })
+        let mut tooltip = if total > 0 {
+            format!(
+                "Combox ({total} não lida{})",
+                if total == 1 { "" } else { "s" }
+            )
         } else {
             "Combox".to_string()
         };
+        if dnd {
+            tooltip.push_str(" — Não perturbe");
+        }
         let _ = tray.set_tooltip(Some(tooltip));
     }
+
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        let _ = window.set_badge_count(if total > 0 {
+            Some(total as i64)
+        } else {
+            None
+        });
+
+        #[cfg(target_os = "windows")]
+        {
+            if total > 0 {
+                let _ = window.set_overlay_icon(Some(build_badge_overlay()));
+            } else {
+                let _ = window.set_overlay_icon(None);
+            }
+        }
+    }
+}
+
+fn build_tray_menu(app: &AppHandle, dnd: bool) -> tauri::Result<Menu<tauri::Wry>> {
+    let show_item = MenuItem::with_id(app, "show", "Abrir Combox", true, None::<&str>)?;
+    let dnd_label = if dnd {
+        "Desativar Não perturbe"
+    } else {
+        "Não perturbe"
+    };
+    let dnd_item = MenuItem::with_id(app, "toggle-dnd", dnd_label, true, None::<&str>)?;
+    let test_notif_item = MenuItem::with_id(
+        app,
+        "test-notification",
+        "Testar notificação",
+        true,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+    Menu::with_items(app, &[&show_item, &dnd_item, &test_notif_item, &quit_item])
+}
+
+fn refresh_tray_menu(app: &AppHandle, dnd: bool) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app, dnd) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn emit_services_updated(app: &AppHandle) {
+    let services = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|cfg| {
+            cfg.services
+                .iter()
+                .filter(|s| s.enabled)
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let _ = app.emit_to(SIDEBAR_LABEL, "services-updated", services);
+}
+
+fn set_dnd_state(app: &AppHandle, enabled: bool) -> Result<bool, String> {
+    {
+        let state = app.state::<AppState>();
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.dnd = enabled;
+        save_config(&cfg)?;
+    }
+
+    refresh_tray_menu(app, enabled);
+    update_taskbar_and_tray(app, total_unread(app));
+    let _ = app.emit_to(SIDEBAR_LABEL, "dnd-changed", enabled);
+    Ok(enabled)
+}
+
+fn toggle_service_mute(app: &AppHandle, service_id: &str) -> Result<bool, String> {
+    let muted = {
+        let state = app.state::<AppState>();
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let svc = cfg
+            .services
+            .iter_mut()
+            .find(|s| s.id == service_id)
+            .ok_or_else(|| format!("Serviço '{service_id}' não encontrado"))?;
+        svc.muted = !svc.muted;
+        let new_state = svc.muted;
+        save_config(&cfg)?;
+        new_state
+    };
+    emit_services_updated(app);
+    Ok(muted)
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -223,9 +432,8 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
             count,
         },
     );
-    update_tray_tooltip(app, total);
+    update_taskbar_and_tray(app, total);
 
-    // Only send title-based fallback notifications when explicitly enabled for the service.
     let should_notify_from_title = state
         .config
         .lock()
@@ -238,7 +446,8 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
         })
         .unwrap_or(false);
 
-    if count > previous && should_notify_from_title {
+    if count > previous && should_notify_from_title && !is_notifications_suppressed(app, service_id)
+    {
         let is_window_focused = app
             .get_window(MAIN_WINDOW_LABEL)
             .and_then(|w| w.is_focused().ok())
@@ -325,7 +534,7 @@ fn perform_remove(app: &AppHandle, service_id: &str) -> Result<Option<String>, S
         counts.remove(service_id);
         counts.values().sum()
     };
-    update_tray_tooltip(app, total);
+    update_taskbar_and_tray(app, total);
 
     let mut active = state.active_service.lock().map_err(|e| e.to_string())?;
     if active.as_deref() == Some(service_id) {
@@ -460,21 +669,16 @@ fn send_test_notification(app: &AppHandle) -> Result<(), String> {
         })
 }
 
-fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "Abrir Combox", true, None::<&str>)?;
-    let test_notif_item = MenuItem::with_id(
-        app,
-        "test-notification",
-        "Testar notificação",
-        true,
-        None::<&str>,
-    )?;
-    let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &test_notif_item, &quit_item])?;
+fn setup_tray(app: &AppHandle, dnd: bool) -> tauri::Result<()> {
+    let menu = build_tray_menu(app, dnd)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("Combox")
+        .tooltip(if dnd {
+            "Combox — Não perturbe"
+        } else {
+            "Combox"
+        })
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -500,6 +704,16 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
         show_main_window(app);
         return;
     }
+    if id == "toggle-dnd" {
+        let current = app
+            .state::<AppState>()
+            .config
+            .lock()
+            .map(|c| c.dnd)
+            .unwrap_or(false);
+        let _ = set_dnd_state(app, !current);
+        return;
+    }
     if id == "test-notification" {
         let _ = send_test_notification(app);
         return;
@@ -515,6 +729,8 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
                 let _ = wv.eval("window.location.reload()");
             }
         }
+    } else if let Some(svc_id) = id.strip_prefix("ctx-mute:") {
+        let _ = toggle_service_mute(app, svc_id);
     } else if let Some(svc_id) = id.strip_prefix("ctx-hibernate:") {
         let _ = perform_hibernate(app, svc_id);
     } else if let Some(svc_id) = id.strip_prefix("ctx-wake:") {
@@ -529,7 +745,12 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
 }
 
 #[cfg(target_os = "windows")]
-fn setup_webview_notifications(webview: &tauri::Webview, app: AppHandle, service_name: String) {
+fn setup_webview_notifications(
+    webview: &tauri::Webview,
+    app: AppHandle,
+    service_id: String,
+    service_name: String,
+) {
     use webview2_com::{
         take_pwstr,
         Microsoft::Web::WebView2::Win32::{
@@ -570,34 +791,36 @@ fn setup_webview_notifications(webview: &tauri::Webview, app: AppHandle, service
                         return Ok(());
                     };
 
-                    let mut raw_title = PWSTR::null();
-                    let title = if notification.Title(&mut raw_title).is_ok() {
-                        take_pwstr(raw_title)
-                    } else {
-                        String::new()
-                    };
+                    if !is_notifications_suppressed(&app, &service_id) {
+                        let mut raw_title = PWSTR::null();
+                        let title = if notification.Title(&mut raw_title).is_ok() {
+                            take_pwstr(raw_title)
+                        } else {
+                            String::new()
+                        };
 
-                    let mut raw_body = PWSTR::null();
-                    let body = if notification.Body(&mut raw_body).is_ok() {
-                        take_pwstr(raw_body)
-                    } else {
-                        String::new()
-                    };
+                        let mut raw_body = PWSTR::null();
+                        let body = if notification.Body(&mut raw_body).is_ok() {
+                            take_pwstr(raw_body)
+                        } else {
+                            String::new()
+                        };
 
-                    let display_title = if title.trim().is_empty() {
-                        service_name.clone()
-                    } else {
-                        title
-                    };
+                        let display_title = if title.trim().is_empty() {
+                            service_name.clone()
+                        } else {
+                            title
+                        };
 
-                    if let Err(e) = app
-                        .notification()
-                        .builder()
-                        .title(display_title)
-                        .body(body)
-                        .show()
-                    {
-                        eprintln!("[combox] erro ao encaminhar notificação: {e}");
+                        if let Err(e) = app
+                            .notification()
+                            .builder()
+                            .title(display_title)
+                            .body(body)
+                            .show()
+                        {
+                            eprintln!("[combox] erro ao encaminhar notificação: {e}");
+                        }
                     }
 
                     let _ = notification.ReportShown();
@@ -659,7 +882,7 @@ fn create_service_webview(
     })?;
 
     #[cfg(target_os = "windows")]
-    setup_webview_notifications(&webview, app.clone(), service.name.clone());
+    setup_webview_notifications(&webview, app.clone(), service.id.clone(), service.name.clone());
 
     if visible {
         let _ = webview.show();
@@ -685,6 +908,21 @@ fn get_services(state: State<'_, AppState>) -> Result<Vec<ServiceConfig>, String
 }
 
 #[tauri::command]
+fn get_dnd(state: State<'_, AppState>) -> Result<bool, String> {
+    Ok(state.config.lock().map_err(|e| e.to_string())?.dnd)
+}
+
+#[tauri::command]
+fn set_dnd(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    set_dnd_state(&app, enabled)
+}
+
+#[tauri::command]
+fn toggle_mute_service(app: AppHandle, service_id: String) -> Result<bool, String> {
+    toggle_service_mute(&app, &service_id)
+}
+
+#[tauri::command]
 fn set_panel_mode(app: AppHandle, state: State<'_, AppState>, expanded: bool) -> Result<(), String> {
     *state.panel_expanded.lock().map_err(|e| e.to_string())? = expanded;
     apply_visibility(&app);
@@ -707,34 +945,7 @@ async fn add_service(
         return Err("Informe um nome para o aplicativo.".into());
     }
 
-    let raw_url = input.url.trim();
-    let normalized_url = if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
-        raw_url.to_string()
-    } else {
-        format!("https://{raw_url}")
-    };
-    let parsed: tauri::Url = normalized_url
-        .parse()
-        .map_err(|_| "URL inválida. Use algo como https://app.exemplo.com".to_string())?;
-
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| "URL precisa conter um domínio válido.".to_string())?
-        .to_string();
-
-    let mut allowed_hosts = input
-        .allowed_hosts
-        .unwrap_or_default()
-        .into_iter()
-        .map(|h| h.trim().to_string())
-        .filter(|h| !h.is_empty())
-        .collect::<Vec<_>>();
-    if allowed_hosts.is_empty() {
-        allowed_hosts.push(host.clone());
-        if let Some(root) = host.strip_prefix("www.") {
-            allowed_hosts.push(root.to_string());
-        }
-    }
+    let (url, allowed_hosts) = normalize_url_and_hosts(&input.url, input.allowed_hosts)?;
 
     let short_label = input
         .short_label
@@ -754,6 +965,7 @@ async fn add_service(
 
     let hibernate_after_minutes = input.hibernate_after_minutes.filter(|m| *m > 0);
     let notify_on_title_change = input.notify_on_title_change.unwrap_or(false);
+    let muted = input.muted.unwrap_or(false);
 
     let service = {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
@@ -763,11 +975,12 @@ async fn add_service(
             name,
             short_label,
             icon,
-            url: parsed.to_string(),
+            url,
             allowed_hosts,
             user_agent,
             hibernate_after_minutes,
             notify_on_title_change,
+            muted,
             enabled: true,
         };
         cfg.services.push(svc.clone());
@@ -791,6 +1004,117 @@ async fn add_service(
     apply_visibility(&app);
 
     Ok(service)
+}
+
+#[tauri::command]
+async fn update_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: UpdateServiceInput,
+) -> Result<ServiceConfig, String> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err("Informe um nome para o aplicativo.".into());
+    }
+
+    let (url, allowed_hosts) = normalize_url_and_hosts(&input.url, input.allowed_hosts)?;
+
+    let short_label = input
+        .short_label
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_short_label(&name));
+
+    let user_agent = input
+        .user_agent
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let hibernate_after_minutes = input.hibernate_after_minutes.filter(|m| *m > 0);
+
+    let (updated, needs_recreate) = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let svc = cfg
+            .services
+            .iter_mut()
+            .find(|s| s.id == input.id)
+            .ok_or_else(|| format!("Serviço '{}' não encontrado", input.id))?;
+
+        let recreate = svc.url != url || svc.user_agent != user_agent || svc.allowed_hosts != allowed_hosts;
+
+        svc.name = name;
+        svc.short_label = short_label;
+        if input.icon.is_some() {
+            svc.icon = input.icon.filter(|s| !s.trim().is_empty());
+        }
+        svc.url = url;
+        svc.allowed_hosts = allowed_hosts;
+        svc.user_agent = user_agent;
+        svc.hibernate_after_minutes = hibernate_after_minutes;
+        if let Some(flag) = input.notify_on_title_change {
+            svc.notify_on_title_change = flag;
+        }
+        if let Some(flag) = input.muted {
+            svc.muted = flag;
+        }
+
+        let clone = svc.clone();
+        save_config(&cfg)?;
+        (clone, recreate)
+    };
+
+    if needs_recreate {
+        let is_hibernated = state
+            .hibernated
+            .lock()
+            .map(|h| h.contains(&updated.id))
+            .unwrap_or(false);
+        if !is_hibernated {
+            if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+                if let Some(wv) = window.get_webview(&service_label(&updated.id)) {
+                    let _ = wv.close();
+                }
+                let is_active = state
+                    .active_service
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone())
+                    .as_deref()
+                    == Some(updated.id.as_str());
+                let is_panel_open = state.panel_expanded.lock().map(|g| *g).unwrap_or(false);
+                create_service_webview(&app, &window, &updated, is_active && !is_panel_open)?;
+            }
+        }
+    }
+
+    emit_services_updated(&app);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn move_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    service_id: String,
+    direction: i32,
+) -> Result<Vec<ServiceConfig>, String> {
+    let services = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        if let Some(idx) = cfg.services.iter().position(|s| s.id == service_id) {
+            let target = idx as isize + direction.signum() as isize;
+            if target >= 0 && (target as usize) < cfg.services.len() {
+                cfg.services.swap(idx, target as usize);
+                save_config(&cfg)?;
+            }
+        }
+        cfg.services
+            .iter()
+            .filter(|s| s.enabled)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let _ = app.emit_to(SIDEBAR_LABEL, "services-updated", services.clone());
+    Ok(services)
 }
 
 #[tauri::command]
@@ -833,12 +1157,36 @@ fn show_service_menu(
         .lock()
         .map(|h| h.contains(&service_id))
         .unwrap_or(false);
+    let is_muted = state
+        .config
+        .lock()
+        .ok()
+        .and_then(|cfg| {
+            cfg.services
+                .iter()
+                .find(|s| s.id == service_id)
+                .map(|s| s.muted)
+        })
+        .unwrap_or(false);
 
     let reload_item = MenuItem::with_id(
         &app,
         format!("ctx-reload:{service_id}"),
         "Recarregar",
         !is_hibernated,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let mute_item = MenuItem::with_id(
+        &app,
+        format!("ctx-mute:{service_id}"),
+        if is_muted {
+            "Reativar notificações"
+        } else {
+            "Silenciar notificações"
+        },
+        true,
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
@@ -871,7 +1219,7 @@ fn show_service_menu(
     )
     .map_err(|e| e.to_string())?;
 
-    let menu = Menu::with_items(&app, &[&reload_item, &toggle_item, &remove_item])
+    let menu = Menu::with_items(&app, &[&reload_item, &mute_item, &toggle_item, &remove_item])
         .map_err(|e| e.to_string())?;
     window.popup_menu(&menu).map_err(|e| e.to_string())
 }
@@ -879,6 +1227,7 @@ fn show_service_menu(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let config = load_or_create_config();
+    let initial_dnd = config.dnd;
     let first_service = config
         .services
         .iter()
@@ -908,9 +1257,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_services,
+            get_dnd,
+            set_dnd,
+            toggle_mute_service,
             set_panel_mode,
             switch_service,
             add_service,
+            update_service,
+            move_service,
             hibernate_service,
             remove_service,
             reload_service,
@@ -918,7 +1272,7 @@ pub fn run() {
             test_notification
         ])
         .setup(move |app| {
-            setup_tray(app.handle())?;
+            setup_tray(app.handle(), initial_dnd)?;
 
             let window = WindowBuilder::new(app, MAIN_WINDOW_LABEL)
                 .title("Combox")

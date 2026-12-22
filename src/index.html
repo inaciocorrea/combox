@@ -30,6 +30,9 @@
               </p>
             </div>
             <div class="header-actions">
+              <button id="btn-dnd" class="secondary-btn" type="button" title="Silenciar todas as notificações">
+                Não perturbe
+              </button>
               <button id="btn-test-notif" class="secondary-btn" type="button">
                 Testar notificação
               </button>
@@ -73,6 +76,10 @@
                   <input id="input-ua" type="text" placeholder="Usar padrão do sistema" />
                 </label>
                 <label class="checkbox-field">
+                  <input id="input-muted" type="checkbox" />
+                  <span>Silenciar notificações deste aplicativo</span>
+                </label>
+                <label class="checkbox-field">
                   <input id="input-notify-title" type="checkbox" />
                   <span>Notificar quando o contador do título aumentar (fallback para apps sem notificação nativa)</span>
                 </label>
@@ -81,6 +88,9 @@
               <p id="form-error" class="error" hidden></p>
 
               <div class="form-actions">
+                <button id="btn-cancel-edit" class="secondary-btn" type="button" hidden>
+                  Cancelar edição
+                </button>
                 <button id="btn-submit" class="primary-btn" type="submit">
                   Adicionar aplicativo
                 </button>

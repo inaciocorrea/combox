@@ -111,6 +111,8 @@ let services = [];
 let activeId = null;
 let panelOpen = false;
 let selectedPresetKey = null;
+let editingServiceId = null;
+let dndEnabled = false;
 const unreadCounts = new Map();
 const hibernatedIds = new Set();
 
@@ -155,7 +157,11 @@ function renderSidebar() {
       "service-btn" +
       (!panelOpen && service.id === activeId ? " active" : "") +
       (isHibernated ? " hibernated" : "");
-    btn.title = isHibernated ? `${service.name} (hibernado)` : service.name;
+
+    const flags = [];
+    if (isHibernated) flags.push("hibernado");
+    if (service.muted) flags.push("silenciado");
+    btn.title = flags.length > 0 ? `${service.name} (${flags.join(", ")})` : service.name;
 
     const icon = getIconMarkup(service);
     if (icon) {
@@ -170,6 +176,12 @@ function renderSidebar() {
       badge.className = "badge";
       badge.textContent = count > 99 ? "99+" : String(count);
       btn.appendChild(badge);
+    }
+
+    if (service.muted || dndEnabled) {
+      const dot = document.createElement("span");
+      dot.className = "mute-dot";
+      btn.appendChild(dot);
     }
 
     btn.addEventListener("click", async () => {
@@ -226,13 +238,38 @@ function renderPresets() {
   }
 }
 
+function startEdit(service) {
+  editingServiceId = service.id;
+  selectedPresetKey = null;
+  document.getElementById("input-name").value = service.name;
+  document.getElementById("input-label").value = service.short_label || "";
+  document.getElementById("input-url").value = service.url;
+  document.getElementById("input-ua").value = service.user_agent || "";
+  document.getElementById("input-hibernate").value = service.hibernate_after_minutes || "";
+  document.getElementById("input-muted").checked = Boolean(service.muted);
+  document.getElementById("input-notify-title").checked = Boolean(service.notify_on_title_change);
+  document.getElementById("btn-submit").textContent = "Salvar alterações";
+  document.getElementById("btn-cancel-edit").hidden = false;
+  hideError();
+  renderPresets();
+  document.getElementById("input-name").focus();
+}
+
+function resetFormMode() {
+  editingServiceId = null;
+  selectedPresetKey = null;
+  document.getElementById("add-form").reset();
+  document.getElementById("btn-submit").textContent = "Adicionar aplicativo";
+  document.getElementById("btn-cancel-edit").hidden = true;
+}
+
 function renderInstalledList() {
   const section = document.getElementById("installed-section");
   const list = document.getElementById("installed-list");
   list.innerHTML = "";
 
   section.hidden = services.length === 0;
-  for (const service of services) {
+  services.forEach((service, index) => {
     const row = document.createElement("div");
     row.className = "installed-item";
 
@@ -253,7 +290,7 @@ function renderInstalledList() {
 
     const name = document.createElement("div");
     name.className = "installed-name";
-    name.textContent = service.name;
+    name.textContent = service.muted ? `${service.name} (silenciado)` : service.name;
 
     const url = document.createElement("div");
     url.className = "installed-url";
@@ -267,6 +304,37 @@ function renderInstalledList() {
     leading.appendChild(iconWrap);
     leading.appendChild(meta);
 
+    const actions = document.createElement("div");
+    actions.className = "installed-actions";
+
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "mini-btn";
+    upBtn.title = "Mover para cima";
+    upBtn.textContent = "↑";
+    upBtn.disabled = index === 0;
+    upBtn.addEventListener("click", async () => {
+      services = await invoke("move_service", { serviceId: service.id, direction: -1 });
+      renderAll();
+    });
+
+    const downBtn = document.createElement("button");
+    downBtn.type = "button";
+    downBtn.className = "mini-btn";
+    downBtn.title = "Mover para baixo";
+    downBtn.textContent = "↓";
+    downBtn.disabled = index === services.length - 1;
+    downBtn.addEventListener("click", async () => {
+      services = await invoke("move_service", { serviceId: service.id, direction: 1 });
+      renderAll();
+    });
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "mini-btn";
+    editBtn.textContent = "Editar";
+    editBtn.addEventListener("click", () => startEdit(service));
+
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
     removeBtn.className = "danger-btn";
@@ -275,6 +343,9 @@ function renderInstalledList() {
       const nextId = await invoke("remove_service", { serviceId: service.id });
       services = services.filter((s) => s.id !== service.id);
       unreadCounts.delete(service.id);
+      if (editingServiceId === service.id) {
+        resetFormMode();
+      }
       activeId = nextId ?? null;
       if (services.length === 0) {
         panelOpen = true;
@@ -282,10 +353,21 @@ function renderInstalledList() {
       renderAll();
     });
 
+    actions.appendChild(upBtn);
+    actions.appendChild(downBtn);
+    actions.appendChild(editBtn);
+    actions.appendChild(removeBtn);
+
     row.appendChild(leading);
-    row.appendChild(removeBtn);
+    row.appendChild(actions);
     list.appendChild(row);
-  }
+  });
+}
+
+function renderDndButton() {
+  const btn = document.getElementById("btn-dnd");
+  btn.classList.toggle("dnd-active", dndEnabled);
+  btn.textContent = dndEnabled ? "Não perturbe: ON" : "Não perturbe";
 }
 
 function renderPanel() {
@@ -296,12 +378,17 @@ function renderPanel() {
   const isEmpty = services.length === 0;
   document.getElementById("panel-title").textContent = isEmpty
     ? "Bem-vindo ao Combox"
-    : "Adicionar aplicativo";
+    : editingServiceId
+      ? "Editar aplicativo"
+      : "Adicionar aplicativo";
   document.getElementById("panel-subtitle").textContent = isEmpty
     ? "Adicione apenas os aplicativos de comunicação que você usa."
-    : "Escolha um preset ou informe a URL de qualquer versão web.";
+    : editingServiceId
+      ? "Atualize as configurações sem perder sua sessão."
+      : "Escolha um preset ou informe a URL de qualquer versão web.";
   document.getElementById("btn-close-panel").hidden = isEmpty;
 
+  renderDndButton();
   renderPresets();
   renderInstalledList();
 }
@@ -340,6 +427,7 @@ async function closePanel() {
 
 async function init() {
   services = await invoke("get_services");
+  dndEnabled = await invoke("get_dnd");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
   renderAll();
@@ -348,6 +436,16 @@ async function init() {
     const { service_id, count } = event.payload;
     unreadCounts.set(service_id, count);
     renderSidebar();
+  });
+
+  await listen("dnd-changed", (event) => {
+    dndEnabled = Boolean(event.payload);
+    renderAll();
+  });
+
+  await listen("services-updated", (event) => {
+    services = event.payload;
+    renderAll();
   });
 
   await listen("service-hibernated", (event) => {
@@ -381,6 +479,17 @@ async function init() {
   });
 
   document.getElementById("btn-close-panel").addEventListener("click", closePanel);
+
+  document.getElementById("btn-cancel-edit").addEventListener("click", () => {
+    resetFormMode();
+    hideError();
+    renderAll();
+  });
+
+  document.getElementById("btn-dnd").addEventListener("click", async () => {
+    dndEnabled = await invoke("set_dnd", { enabled: !dndEnabled });
+    renderAll();
+  });
 
   document.getElementById("btn-test-notif").addEventListener("click", async () => {
     hideError();
@@ -443,18 +552,27 @@ async function init() {
       hibernate_after_minutes:
         parsedHibernate && parsedHibernate > 0 ? parsedHibernate : null,
       notify_on_title_change: document.getElementById("input-notify-title").checked,
+      muted: document.getElementById("input-muted").checked,
     };
 
     try {
-      const created = await invoke("add_service", { input });
-      services.push(created);
-      activeId = created.id;
-      panelOpen = false;
-      selectedPresetKey = null;
-      event.target.reset();
-      renderAll();
+      if (editingServiceId) {
+        const updated = await invoke("update_service", {
+          input: { id: editingServiceId, ...input },
+        });
+        services = services.map((s) => (s.id === updated.id ? updated : s));
+        resetFormMode();
+        renderAll();
+      } else {
+        const created = await invoke("add_service", { input });
+        services.push(created);
+        activeId = created.id;
+        panelOpen = false;
+        resetFormMode();
+        renderAll();
+      }
     } catch (err) {
-      showError(typeof err === "string" ? err : "Não foi possível adicionar o aplicativo.");
+      showError(typeof err === "string" ? err : "Não foi possível salvar o aplicativo.");
     } finally {
       submitBtn.disabled = false;
     }
