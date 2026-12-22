@@ -74,6 +74,7 @@ struct NewServiceInput {
     audio_muted: Option<bool>,
     show_badge: Option<bool>,
     open_links_inside: Option<bool>,
+    isolated_session: Option<bool>,
 }
 
 #[derive(serde::Deserialize)]
@@ -92,6 +93,7 @@ struct UpdateServiceInput {
     audio_muted: Option<bool>,
     show_badge: Option<bool>,
     open_links_inside: Option<bool>,
+    isolated_session: Option<bool>,
 }
 
 fn service_label(service_id: &str) -> String {
@@ -1299,9 +1301,6 @@ fn create_service_webview(
     service: &ServiceConfig,
     visible: bool,
 ) -> Result<(), String> {
-    let data_dir = service_data_dir(&service.id);
-    fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-
     let parsed_url: tauri::Url = service.url.parse().map_err(|e| format!("{e}"))?;
     let allowed_hosts = service.allowed_hosts.clone();
     let app_for_nav = app.clone();
@@ -1316,7 +1315,6 @@ fn create_service_webview(
     let svc_id_for_nav = service.id.clone();
 
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
-        .data_directory(data_dir)
         .on_navigation(move |url| {
             let scheme = url.scheme();
             if scheme == "about" || scheme == "blob" || scheme == "data" {
@@ -1334,6 +1332,13 @@ fn create_service_webview(
         .on_document_title_changed(move |_webview, title| {
             handle_title_change(&app_for_title, &svc_id, &svc_name, &title);
         });
+
+    // Isolate cookies/storage only for multi-account or explicitly isolated services.
+    if service.isolated_session {
+        let data_dir = service_data_dir(&service.id);
+        fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+        builder = builder.data_directory(data_dir);
+    }
 
     if let Some(ua) = &service.user_agent {
         let ua = ua.trim();
@@ -1480,9 +1485,26 @@ async fn add_service(
     let audio_muted = input.audio_muted.unwrap_or(false);
     let show_badge = input.show_badge.unwrap_or(true);
     let open_links_inside = input.open_links_inside.unwrap_or(false);
+    let requested_isolated = input.isolated_session.unwrap_or(false);
+    let new_host = tauri::Url::parse(&url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
 
     let service = {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        // Auto-isolate when adding a second account on the same domain.
+        let duplicate_host = new_host.as_deref().is_some_and(|host| {
+            cfg.services.iter().any(|s| {
+                s.enabled
+                    && tauri::Url::parse(&s.url)
+                        .ok()
+                        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+                        .as_deref()
+                        == Some(host)
+            })
+        });
+        let isolated_session = requested_isolated || duplicate_host;
+
         let id = unique_service_id(&name, &cfg.services);
         let svc = ServiceConfig {
             id,
@@ -1499,6 +1521,7 @@ async fn add_service(
             audio_muted,
             show_badge,
             open_links_inside,
+            isolated_session,
             enabled: true,
         };
         cfg.services.push(svc.clone());
@@ -1563,7 +1586,10 @@ async fn update_service(
             || svc.allowed_hosts != allowed_hosts
             || input
                 .open_links_inside
-                .is_some_and(|v| v != svc.open_links_inside);
+                .is_some_and(|v| v != svc.open_links_inside)
+            || input
+                .isolated_session
+                .is_some_and(|v| v != svc.isolated_session);
 
         svc.name = name;
         svc.short_label = short_label;
@@ -1591,6 +1617,9 @@ async fn update_service(
         }
         if let Some(flag) = input.open_links_inside {
             svc.open_links_inside = flag;
+        }
+        if let Some(flag) = input.isolated_session {
+            svc.isolated_session = flag;
         }
 
         let clone = svc.clone();

@@ -31,6 +31,9 @@ pub struct ServiceConfig {
     pub show_badge: bool,
     #[serde(default)]
     pub open_links_inside: bool,
+    /// When false, shares the default WebView2 environment to save RAM.
+    #[serde(default)]
+    pub isolated_session: bool,
     pub enabled: bool,
 }
 

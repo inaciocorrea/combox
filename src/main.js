@@ -274,6 +274,7 @@ function startEdit(service) {
   document.getElementById("input-audio-muted").checked = Boolean(service.audio_muted);
   document.getElementById("input-show-badge").checked = service.show_badge !== false;
   document.getElementById("input-open-links-inside").checked = Boolean(service.open_links_inside);
+  document.getElementById("input-isolated-session").checked = Boolean(service.isolated_session);
   document.getElementById("input-notify-title").checked = Boolean(service.notify_on_title_change);
   document.getElementById("btn-submit").textContent = "Salvar alterações";
   document.getElementById("btn-cancel-edit").hidden = false;
@@ -823,6 +824,7 @@ async function init() {
       audio_muted: document.getElementById("input-audio-muted").checked,
       show_badge: document.getElementById("input-show-badge").checked,
       open_links_inside: document.getElementById("input-open-links-inside").checked,
+      isolated_session: document.getElementById("input-isolated-session").checked,
     };
 
     try {
