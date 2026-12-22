@@ -62,6 +62,10 @@ struct NewServiceInput {
     hibernate_after_minutes: Option<u64>,
     notify_on_title_change: Option<bool>,
     muted: Option<bool>,
+    hide_message_preview: Option<bool>,
+    audio_muted: Option<bool>,
+    show_badge: Option<bool>,
+    open_links_inside: Option<bool>,
 }
 
 #[derive(serde::Deserialize)]
@@ -76,6 +80,10 @@ struct UpdateServiceInput {
     hibernate_after_minutes: Option<u64>,
     notify_on_title_change: Option<bool>,
     muted: Option<bool>,
+    hide_message_preview: Option<bool>,
+    audio_muted: Option<bool>,
+    show_badge: Option<bool>,
+    open_links_inside: Option<bool>,
 }
 
 fn service_label(service_id: &str) -> String {
@@ -158,6 +166,20 @@ fn parse_unread_count(title: &str) -> u32 {
     0
 }
 
+fn should_hide_message_preview(app: &AppHandle, service_id: &str) -> bool {
+    app.state::<AppState>()
+        .config
+        .lock()
+        .ok()
+        .and_then(|cfg| {
+            cfg.services
+                .iter()
+                .find(|s| s.id == service_id)
+                .map(|s| s.hide_message_preview)
+        })
+        .unwrap_or(false)
+}
+
 fn is_notifications_suppressed(app: &AppHandle, service_id: &str) -> bool {
     let state = app.state::<AppState>();
     let Ok(cfg) = state.config.lock() else {
@@ -174,10 +196,29 @@ fn is_notifications_suppressed(app: &AppHandle, service_id: &str) -> bool {
 }
 
 fn total_unread(app: &AppHandle) -> u32 {
-    app.state::<AppState>()
+    let state = app.state::<AppState>();
+    let hidden_ids: HashSet<String> = state
+        .config
+        .lock()
+        .map(|cfg| {
+            cfg.services
+                .iter()
+                .filter(|s| !s.show_badge)
+                .map(|s| s.id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    state
         .unread_counts
         .lock()
-        .map(|counts| counts.values().sum())
+        .map(|counts| {
+            counts
+                .iter()
+                .filter(|(id, _)| !hidden_ids.contains(*id))
+                .map(|(_, c)| *c)
+                .sum()
+        })
         .unwrap_or(0)
 }
 
@@ -438,7 +479,7 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
     let count = parse_unread_count(title);
     let state = app.state::<AppState>();
 
-    let (previous, total) = {
+    let (previous, _raw_total) = {
         let Ok(mut counts) = state.unread_counts.lock() else {
             return;
         };
@@ -459,9 +500,9 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
             count,
         },
     );
-    update_taskbar_and_tray(app, total);
+    update_taskbar_and_tray(app, total_unread(app));
 
-    let should_notify_from_title = state
+    let (should_notify_from_title, hide_preview) = state
         .config
         .lock()
         .ok()
@@ -469,9 +510,9 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
             cfg.services
                 .iter()
                 .find(|s| s.id == service_id)
-                .map(|s| s.notify_on_title_change)
+                .map(|s| (s.notify_on_title_change, s.hide_message_preview))
         })
-        .unwrap_or(false);
+        .unwrap_or((false, false));
 
     if count > previous && should_notify_from_title && !is_notifications_suppressed(app, service_id)
     {
@@ -489,7 +530,9 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
         let is_panel_open = state.panel_expanded.lock().map(|g| *g).unwrap_or(false);
 
         if !is_window_focused || !is_service_active || is_panel_open {
-            let body = if count == 1 {
+            let body = if hide_preview {
+                "Nova mensagem".to_string()
+            } else if count == 1 {
                 "1 mensagem não lida".to_string()
             } else {
                 format!("{count} mensagens não lidas")
@@ -772,16 +815,32 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
 }
 
 #[cfg(target_os = "windows")]
+fn apply_webview_audio_mute(webview: &tauri::Webview, muted: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use windows_core::Interface;
+
+    let _ = webview.with_webview(move |platform_webview| unsafe {
+        let Ok(core) = platform_webview.controller().CoreWebView2() else {
+            return;
+        };
+        if let Ok(core_8) = core.cast::<ICoreWebView2_8>() {
+            let _ = core_8.SetIsMuted(muted);
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
 fn setup_webview_hooks(
     webview: &tauri::Webview,
     app: AppHandle,
     service_id: String,
     service_name: String,
+    audio_muted: bool,
 ) {
     use webview2_com::{
         take_pwstr,
         Microsoft::Web::WebView2::Win32::{
-            ICoreWebView2_24, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+            ICoreWebView2_24, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
             COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         },
         AcceleratorKeyPressedEventHandler, NotificationReceivedEventHandler,
@@ -796,6 +855,10 @@ fn setup_webview_hooks(
         let Ok(core) = controller.CoreWebView2() else {
             return;
         };
+
+        if let Ok(core_8) = core.cast::<ICoreWebView2_8>() {
+            let _ = core_8.SetIsMuted(audio_muted);
+        }
 
         let permission_handler =
             PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
@@ -823,6 +886,8 @@ fn setup_webview_hooks(
                     };
 
                     if !is_notifications_suppressed(&app, &service_id) {
+                        let hide_preview = should_hide_message_preview(&app, &service_id);
+
                         let mut raw_title = PWSTR::null();
                         let title = if notification.Title(&mut raw_title).is_ok() {
                             take_pwstr(raw_title)
@@ -830,11 +895,28 @@ fn setup_webview_hooks(
                             String::new()
                         };
 
-                        let mut raw_body = PWSTR::null();
-                        let body = if notification.Body(&mut raw_body).is_ok() {
-                            take_pwstr(raw_body)
+                        let body = if hide_preview {
+                            "Nova mensagem".to_string()
                         } else {
-                            String::new()
+                            let mut raw_body = PWSTR::null();
+                            if notification.Body(&mut raw_body).is_ok() {
+                                take_pwstr(raw_body)
+                            } else {
+                                String::new()
+                            }
+                        };
+
+                        let mut raw_icon = PWSTR::null();
+                        let icon_uri = if notification.IconUri(&mut raw_icon).is_ok() {
+                            let uri = take_pwstr(raw_icon);
+                            let trimmed = uri.trim();
+                            if !trimmed.is_empty() {
+                                Some(trimmed.to_string())
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
                         };
 
                         let display_title = if title.trim().is_empty() {
@@ -843,13 +925,17 @@ fn setup_webview_hooks(
                             title
                         };
 
-                        if let Err(e) = app
+                        let mut builder = app
                             .notification()
                             .builder()
                             .title(display_title)
-                            .body(body)
-                            .show()
-                        {
+                            .body(body);
+
+                        if let Some(icon) = icon_uri {
+                            builder = builder.icon(icon);
+                        }
+
+                        if let Err(e) = builder.show() {
                             eprintln!("[combox] erro ao encaminhar notificação: {e}");
                         }
                     }
@@ -982,6 +1068,8 @@ fn create_service_webview(
     let layout = current_layout(app);
     let (pos, size) = content_bounds(window, &layout);
 
+    let open_links_inside = service.open_links_inside;
+
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
         .data_directory(data_dir)
         .on_navigation(move |url| {
@@ -989,7 +1077,7 @@ fn create_service_webview(
             if scheme == "about" || scheme == "blob" || scheme == "data" {
                 return true;
             }
-            if is_allowed_url(url, &allowed_hosts) {
+            if open_links_inside || is_allowed_url(url, &allowed_hosts) {
                 return true;
             }
             let _ = app_for_nav.opener().open_url(url.as_str(), None::<&str>);
@@ -1012,7 +1100,13 @@ fn create_service_webview(
     })?;
 
     #[cfg(target_os = "windows")]
-    setup_webview_hooks(&webview, app.clone(), service.id.clone(), service.name.clone());
+    setup_webview_hooks(
+        &webview,
+        app.clone(),
+        service.id.clone(),
+        service.name.clone(),
+        service.audio_muted,
+    );
 
     if visible {
         let _ = webview.show();
@@ -1116,6 +1210,10 @@ async fn add_service(
     let hibernate_after_minutes = input.hibernate_after_minutes.filter(|m| *m > 0);
     let notify_on_title_change = input.notify_on_title_change.unwrap_or(false);
     let muted = input.muted.unwrap_or(false);
+    let hide_message_preview = input.hide_message_preview.unwrap_or(false);
+    let audio_muted = input.audio_muted.unwrap_or(false);
+    let show_badge = input.show_badge.unwrap_or(true);
+    let open_links_inside = input.open_links_inside.unwrap_or(false);
 
     let service = {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
@@ -1131,6 +1229,10 @@ async fn add_service(
             hibernate_after_minutes,
             notify_on_title_change,
             muted,
+            hide_message_preview,
+            audio_muted,
+            show_badge,
+            open_links_inside,
             enabled: true,
         };
         cfg.services.push(svc.clone());
@@ -1190,7 +1292,12 @@ async fn update_service(
             .find(|s| s.id == input.id)
             .ok_or_else(|| format!("Serviço '{}' não encontrado", input.id))?;
 
-        let recreate = svc.url != url || svc.user_agent != user_agent || svc.allowed_hosts != allowed_hosts;
+        let recreate = svc.url != url
+            || svc.user_agent != user_agent
+            || svc.allowed_hosts != allowed_hosts
+            || input
+                .open_links_inside
+                .is_some_and(|v| v != svc.open_links_inside);
 
         svc.name = name;
         svc.short_label = short_label;
@@ -1206,6 +1313,18 @@ async fn update_service(
         }
         if let Some(flag) = input.muted {
             svc.muted = flag;
+        }
+        if let Some(flag) = input.hide_message_preview {
+            svc.hide_message_preview = flag;
+        }
+        if let Some(flag) = input.audio_muted {
+            svc.audio_muted = flag;
+        }
+        if let Some(flag) = input.show_badge {
+            svc.show_badge = flag;
+        }
+        if let Some(flag) = input.open_links_inside {
+            svc.open_links_inside = flag;
         }
 
         let clone = svc.clone();
@@ -1235,8 +1354,16 @@ async fn update_service(
                 create_service_webview(&app, &window, &updated, is_active && !is_panel_open)?;
             }
         }
+    } else {
+        #[cfg(target_os = "windows")]
+        if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+            if let Some(wv) = window.get_webview(&service_label(&updated.id)) {
+                apply_webview_audio_mute(&wv, updated.audio_muted);
+            }
+        }
     }
 
+    update_taskbar_and_tray(&app, total_unread(&app));
     emit_services_updated(&app);
     Ok(updated)
 }

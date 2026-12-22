@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceConfig {
     pub id: String,
@@ -19,6 +23,14 @@ pub struct ServiceConfig {
     pub notify_on_title_change: bool,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default)]
+    pub hide_message_preview: bool,
+    #[serde(default)]
+    pub audio_muted: bool,
+    #[serde(default = "default_true")]
+    pub show_badge: bool,
+    #[serde(default)]
+    pub open_links_inside: bool,
     pub enabled: bool,
 }
 

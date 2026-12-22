@@ -186,7 +186,7 @@ function renderSidebar() {
     btn.appendChild(nameSpan);
 
     const count = unreadCounts.get(service.id) || 0;
-    if (count > 0) {
+    if (count > 0 && service.show_badge !== false) {
       const badge = document.createElement("span");
       badge.className = "badge";
       badge.textContent = count > 99 ? "99+" : String(count);
@@ -263,6 +263,10 @@ function startEdit(service) {
   document.getElementById("input-ua").value = service.user_agent || "";
   document.getElementById("input-hibernate").value = service.hibernate_after_minutes || "";
   document.getElementById("input-muted").checked = Boolean(service.muted);
+  document.getElementById("input-hide-preview").checked = Boolean(service.hide_message_preview);
+  document.getElementById("input-audio-muted").checked = Boolean(service.audio_muted);
+  document.getElementById("input-show-badge").checked = service.show_badge !== false;
+  document.getElementById("input-open-links-inside").checked = Boolean(service.open_links_inside);
   document.getElementById("input-notify-title").checked = Boolean(service.notify_on_title_change);
   document.getElementById("btn-submit").textContent = "Salvar alterações";
   document.getElementById("btn-cancel-edit").hidden = false;
@@ -275,6 +279,7 @@ function resetFormMode() {
   editingServiceId = null;
   selectedPresetKey = null;
   document.getElementById("add-form").reset();
+  document.getElementById("input-show-badge").checked = true;
   document.getElementById("btn-submit").textContent = "Adicionar aplicativo";
   document.getElementById("btn-cancel-edit").hidden = true;
 }
@@ -773,6 +778,10 @@ async function init() {
         parsedHibernate && parsedHibernate > 0 ? parsedHibernate : null,
       notify_on_title_change: document.getElementById("input-notify-title").checked,
       muted: document.getElementById("input-muted").checked,
+      hide_message_preview: document.getElementById("input-hide-preview").checked,
+      audio_muted: document.getElementById("input-audio-muted").checked,
+      show_badge: document.getElementById("input-show-badge").checked,
+      open_links_inside: document.getElementById("input-open-links-inside").checked,
     };
 
     try {
