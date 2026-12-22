@@ -1,5 +1,6 @@
 mod config;
 mod links;
+mod notif_icon;
 
 use config::{
     load_or_create_config, save_config, service_data_dir, unique_service_id, AppConfig,
@@ -1164,19 +1165,26 @@ fn setup_webview_hooks(
                             title
                         };
 
-                        let mut builder = app
-                            .notification()
-                            .builder()
-                            .title(display_title)
-                            .body(body);
+                        let app_bg = app.clone();
+                        std::thread::spawn(move || {
+                            let local_icon = icon_uri
+                                .as_deref()
+                                .and_then(notif_icon::resolve_icon_to_local_file);
 
-                        if let Some(icon) = icon_uri {
-                            builder = builder.icon(icon);
-                        }
+                            let mut builder = app_bg
+                                .notification()
+                                .builder()
+                                .title(display_title)
+                                .body(body);
 
-                        if let Err(e) = builder.show() {
-                            eprintln!("[combox] erro ao encaminhar notificação: {e}");
-                        }
+                            if let Some(path) = local_icon {
+                                builder = builder.icon(path);
+                            }
+
+                            if let Err(e) = builder.show() {
+                                eprintln!("[combox] erro ao encaminhar notificação: {e}");
+                            }
+                        });
                     }
 
                     let _ = notification.ReportShown();
