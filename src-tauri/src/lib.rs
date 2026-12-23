@@ -1,5 +1,6 @@
 mod config;
 mod links;
+#[cfg(target_os = "windows")]
 mod notif_icon;
 
 use config::{
@@ -246,6 +247,7 @@ fn parse_unread_count(title: &str) -> u32 {
     0
 }
 
+#[cfg(target_os = "windows")]
 fn should_hide_message_preview(app: &AppHandle, service_id: &str) -> bool {
     app.state::<AppState>()
         .config
