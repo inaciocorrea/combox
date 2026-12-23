@@ -101,3 +101,20 @@ Services and preferences are stored in `config.json` inside your OS config direc
 - **Shared session by default** (`isolated_session: false`) to minimize browser process overhead.
 - **Automatic isolation** (`isolated_session: true`) when adding a second account on the same domain, storing its session in `sessions/<id>/`.
 - Cached notification avatars are saved in `notif-cache/`.
+
+## Privacy & Security
+
+- **Local-only:** Combox collects no telemetry and sends no data to any Combox server. Sessions, cookies, and configuration stay strictly on your machine.
+- **Unsigned binaries:** pre-built releases are not code-signed yet, so Windows SmartScreen or macOS Gatekeeper may display an "unverified developer" prompt on first launch (on Windows, click **More info → Run anyway**; on macOS, right-click the app → **Open**).
+
+## Contributing
+
+Contributions — bug fixes, features, documentation, and translations — are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Disclaimer
+
+WhatsApp, Telegram, Slack, Discord, Microsoft Teams, and Google Chat are trademarks of their respective owners. Combox is an independent open-source project and is not affiliated with or endorsed by any of those services.
+
+## License
+
+Released under the [MIT License](LICENSE).
