@@ -2126,7 +2126,7 @@ pub fn run() {
                     .notification_targets
                     .lock()
                     .ok()
-                    .and_then(|map| map.get(&event.notification.id).cloned());
+                    .and_then(|map| map.get(&event.notification().id).cloned());
 
                 let app_clone = app_for_notif.clone();
                 tauri::async_runtime::spawn(async move {
