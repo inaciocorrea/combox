@@ -1,5 +1,6 @@
 const TRANSLATIONS = {
   en: {
+    label: "EN",
     servicesAria: "Services",
     search: "Search",
     searchTitle: "Quick search (Ctrl+K)",
@@ -73,6 +74,7 @@ const TRANSLATIONS = {
     errorTestNotif: "Could not send test notification.",
   },
   "pt-BR": {
+    label: "PT-BR",
     servicesAria: "Serviços",
     search: "Buscar",
     searchTitle: "Busca rápida (Ctrl+K)",

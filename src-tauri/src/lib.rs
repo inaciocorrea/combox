@@ -495,8 +495,14 @@ fn show_main_window(app: &AppHandle) {
 }
 
 fn normalize_language(raw: &str) -> String {
-    if raw.eq_ignore_ascii_case("pt-br") || raw.eq_ignore_ascii_case("pt") {
-        "pt-BR".to_string()
+    let trimmed = raw.trim();
+    let valid = !trimmed.is_empty()
+        && trimmed.len() <= 16
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if valid {
+        trimmed.to_string()
     } else {
         "en".to_string()
     }

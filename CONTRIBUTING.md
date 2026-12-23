@@ -1,0 +1,41 @@
+# Contributing to Combox
+
+Thank you for helping improve **Combox**! Contributions of all kinds are welcome — bug fixes, features, documentation, and translations.
+
+## Development setup
+
+See [README.md](README.md) for OS prerequisites.
+
+```bash
+task dev     # run in development mode on the current OS
+task check   # verify Rust compilation
+```
+
+If you don't use `task`, run `cargo run` or `cargo check` inside `src-tauri/`.
+
+## Adding a new translation
+
+Translations live in a single file: **`src/i18n.js`**. You do **not** need to edit any Rust code.
+
+1. Open `src/i18n.js`.
+2. Copy the `en` object inside `TRANSLATIONS` under a new language code (e.g. `es`, `fr`, `de`).
+3. Set `label` to the short text shown on the language button (e.g. `"ES"`).
+4. Translate all string values (missing keys automatically fall back to `en`).
+5. Run `task dev` and click the language button in the **+** panel to verify your translation.
+
+Example:
+
+```js
+es: {
+  label: "ES",
+  servicesAria: "Servicios",
+  search: "Buscar",
+  // ...copy remaining keys from `en`
+},
+```
+
+## Pull requests
+
+- Keep changes focused and small.
+- Run `task check` before opening a PR.
+- Write commit messages and documentation in English.

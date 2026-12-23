@@ -122,6 +122,15 @@ let currentLanguage = "en";
 const unreadCounts = new Map();
 const hibernatedIds = new Set();
 
+function availableLanguages() {
+  return Object.keys(window.COMBOX_I18N || { en: {} });
+}
+
+function resolveLanguage(code) {
+  const langs = availableLanguages();
+  return langs.includes(code) ? code : langs[0] || "en";
+}
+
 function t(key) {
   const dict = window.COMBOX_I18N?.[currentLanguage] || window.COMBOX_I18N?.en || {};
   return dict[key] || window.COMBOX_I18N?.en?.[key] || key;
@@ -146,8 +155,9 @@ function applyStaticTranslations() {
   document.getElementById("btn-add").title = t("addTitle");
   document.getElementById("btn-reload").title = t("reloadTitle");
   document.getElementById("btn-layout").title = t("layoutTitle");
-  document.getElementById("btn-lang").textContent = currentLanguage === "pt-BR" ? "PT-BR" : "EN";
-  document.getElementById("btn-lang").title = t("langToggleTitle");
+  const langBtn = document.getElementById("btn-lang");
+  langBtn.textContent = window.COMBOX_I18N?.[currentLanguage]?.label || currentLanguage.toUpperCase();
+  langBtn.title = t("langToggleTitle");
   document.getElementById("btn-dnd").title = t("dndTitle");
   document.getElementById("btn-update").textContent = t("checkUpdates");
   document.getElementById("btn-test-notif").textContent = t("testNotif");
@@ -664,7 +674,7 @@ async function init() {
   services = await invoke("get_services");
   dndEnabled = await invoke("get_dnd");
   currentLayout = await invoke("get_layout");
-  currentLanguage = await invoke("get_language");
+  currentLanguage = resolveLanguage(await invoke("get_language"));
   secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
@@ -687,7 +697,7 @@ async function init() {
   });
 
   await listen("language-changed", (event) => {
-    currentLanguage = event.payload === "pt-BR" ? "pt-BR" : "en";
+    currentLanguage = resolveLanguage(event.payload);
     renderAll();
   });
 
@@ -775,8 +785,10 @@ async function init() {
   });
 
   document.getElementById("btn-lang").addEventListener("click", async () => {
-    const next = currentLanguage === "pt-BR" ? "en" : "pt-BR";
-    currentLanguage = await invoke("set_language", { language: next });
+    const langs = availableLanguages();
+    const idx = langs.indexOf(currentLanguage);
+    const next = langs[(idx + 1) % langs.length] || "en";
+    currentLanguage = resolveLanguage(await invoke("set_language", { language: next }));
     renderAll();
   });
 
