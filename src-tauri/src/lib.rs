@@ -102,6 +102,8 @@ struct AppState {
     unread_counts: Mutex<HashMap<String, u32>>,
     hibernated: Mutex<HashSet<String>>,
     last_active: Mutex<HashMap<String, Instant>>,
+    notification_targets: Mutex<HashMap<i32, String>>,
+    next_notification_id: Mutex<i32>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -650,6 +652,48 @@ fn apply_visibility(app: &AppHandle) {
     }
 }
 
+fn send_service_notification(
+    app: &AppHandle,
+    service_id: &str,
+    title: String,
+    body: String,
+    icon_path: Option<String>,
+) -> Result<(), String> {
+    let notif_id = {
+        let state = app.state::<AppState>();
+        let id = {
+            let Ok(mut next) = state.next_notification_id.lock() else {
+                return Err("notification state lock error".to_string());
+            };
+            let current = *next;
+            *next = next.wrapping_add(1).max(1);
+            current
+        };
+        if let Ok(mut map) = state.notification_targets.lock() {
+            map.insert(id, service_id.to_string());
+            // Keep the map bounded to avoid unbounded growth during long sessions.
+            if map.len() > 256 {
+                let oldest = id.wrapping_sub(256);
+                map.remove(&oldest);
+            }
+        }
+        id
+    };
+
+    let mut builder = app
+        .notification()
+        .builder()
+        .id(notif_id)
+        .title(title)
+        .body(body);
+
+    if let Some(path) = icon_path {
+        builder = builder.icon(path);
+    }
+
+    builder.show().map_err(|e| e.to_string())
+}
+
 fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, title: &str) {
     let count = parse_unread_count(title);
     let state = app.state::<AppState>();
@@ -712,12 +756,7 @@ fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, ti
             } else {
                 format!("{count} mensagens não lidas")
             };
-            let _ = app
-                .notification()
-                .builder()
-                .title(service_name)
-                .body(body)
-                .show();
+            let _ = send_service_notification(app, service_id, service_name.to_string(), body, None);
         }
     }
 }
@@ -1247,22 +1286,19 @@ fn setup_webview_hooks(
                         };
 
                         let app_bg = app.clone();
+                        let svc_id_bg = service_id.clone();
                         std::thread::spawn(move || {
                             let local_icon = icon_uri
                                 .as_deref()
                                 .and_then(notif_icon::resolve_icon_to_local_file);
 
-                            let mut builder = app_bg
-                                .notification()
-                                .builder()
-                                .title(display_title)
-                                .body(body);
-
-                            if let Some(path) = local_icon {
-                                builder = builder.icon(path);
-                            }
-
-                            if let Err(e) = builder.show() {
+                            if let Err(e) = send_service_notification(
+                                &app_bg,
+                                &svc_id_bg,
+                                display_title,
+                                body,
+                                local_icon,
+                            ) {
                                 eprintln!("[combox] erro ao encaminhar notificação: {e}");
                             }
                         });
@@ -2010,6 +2046,8 @@ pub fn run() {
             unread_counts: Mutex::new(HashMap::new()),
             hibernated: Mutex::new(HashSet::new()),
             last_active: Mutex::new(initial_last_active),
+            notification_targets: Mutex::new(HashMap::new()),
+            next_notification_id: Mutex::new(1),
         })
         .on_menu_event(|app, event| {
             handle_menu_event(app, event.id.as_ref());
@@ -2080,6 +2118,26 @@ pub fn run() {
             });
 
             spawn_auto_hibernate_loop(app.handle().clone());
+
+            let app_for_notif = app.handle().clone();
+            let _ = app.notification().on_action(move |event| {
+                let target_id = app_for_notif
+                    .state::<AppState>()
+                    .notification_targets
+                    .lock()
+                    .ok()
+                    .and_then(|map| map.get(&event.id).cloned());
+
+                let app_clone = app_for_notif.clone();
+                tauri::async_runtime::spawn(async move {
+                    show_main_window(&app_clone);
+                    if let Some(svc_id) = target_id {
+                        if perform_switch(&app_clone, &svc_id).is_ok() {
+                            let _ = app_clone.emit_to(SIDEBAR_LABEL, "service-activated", svc_id);
+                        }
+                    }
+                });
+            });
 
             let app_for_links = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
