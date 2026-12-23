@@ -36,20 +36,27 @@
               </p>
             </div>
             <div class="header-actions">
-              <button id="btn-layout" class="secondary-btn" type="button" title="Alternar posição da barra">
-                Layout: Topo
+              <button id="btn-lang" class="secondary-btn" type="button">
+                EN
               </button>
-              <button id="btn-dnd" class="secondary-btn" type="button" title="Silenciar todas as notificações">
-                Não perturbe
+              <button id="btn-layout" class="secondary-btn" type="button">
+                Layout: Top
+              </button>
+              <button id="btn-dnd" class="secondary-btn" type="button">
+                Do not disturb
+              </button>
+              <button id="btn-update" class="secondary-btn" type="button">
+                Check updates
               </button>
               <button id="btn-test-notif" class="secondary-btn" type="button">
-                Testar notificação
+                Test notification
               </button>
               <button id="btn-close-panel" class="secondary-btn" type="button" hidden>
-                Voltar
+                Back
               </button>
             </div>
           </header>
+          <p id="status-message" class="status-message" hidden></p>
 
           <section class="section">
             <h2>Presets rápidos</h2>
@@ -148,6 +155,7 @@
       </div>
     </div>
 
+    <script src="./i18n.js"></script>
     <script src="./main.js"></script>
   </body>
 </html>

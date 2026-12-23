@@ -41,12 +41,18 @@ fn default_layout() -> String {
     "top".to_string()
 }
 
+fn default_language() -> String {
+    "en".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
     pub dnd: bool,
     #[serde(default = "default_layout")]
     pub layout: String,
+    #[serde(default = "default_language")]
+    pub language: String,
     pub services: Vec<ServiceConfig>,
 }
 
@@ -55,6 +61,7 @@ impl Default for AppConfig {
         Self {
             dnd: false,
             layout: default_layout(),
+            language: default_language(),
             services: Vec::new(),
         }
     }

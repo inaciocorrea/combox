@@ -118,8 +118,73 @@ let selectedPresetKey = null;
 let editingServiceId = null;
 let dndEnabled = false;
 let currentLayout = "top";
+let currentLanguage = "en";
 const unreadCounts = new Map();
 const hibernatedIds = new Set();
+
+function t(key) {
+  const dict = window.COMBOX_I18N?.[currentLanguage] || window.COMBOX_I18N?.en || {};
+  return dict[key] || window.COMBOX_I18N?.en?.[key] || key;
+}
+
+function setStatus(message) {
+  const el = document.getElementById("status-message");
+  el.textContent = message;
+  el.hidden = !message;
+}
+
+function applyStaticTranslations() {
+  document.documentElement.lang = currentLanguage;
+  const bar = document.querySelector(".bar");
+  if (bar) bar.setAttribute("aria-label", t("servicesAria"));
+
+  const paletteBtn = document.getElementById("btn-palette");
+  paletteBtn.innerHTML = `${t("search")} <span>Ctrl+K</span>`;
+  paletteBtn.title = t("searchTitle");
+
+  document.getElementById("btn-split").title = t("splitTitle");
+  document.getElementById("btn-add").title = t("addTitle");
+  document.getElementById("btn-reload").title = t("reloadTitle");
+  document.getElementById("btn-layout").title = t("layoutTitle");
+  document.getElementById("btn-lang").textContent = currentLanguage === "pt-BR" ? "PT-BR" : "EN";
+  document.getElementById("btn-lang").title = t("langToggleTitle");
+  document.getElementById("btn-dnd").title = t("dndTitle");
+  document.getElementById("btn-update").textContent = t("checkUpdates");
+  document.getElementById("btn-test-notif").textContent = t("testNotif");
+  document.getElementById("btn-close-panel").textContent = t("back");
+
+  const headings = document.querySelectorAll(".section h2");
+  if (headings[0]) headings[0].textContent = t("presetsHeading");
+  if (headings[1]) headings[1].textContent = t("installedHeading");
+
+  const setLabel = (inputId, text) => {
+    const input = document.getElementById(inputId);
+    const span = input?.closest("label")?.querySelector("span");
+    if (span) span.textContent = text;
+  };
+  setLabel("input-name", t("fieldName"));
+  document.getElementById("input-name").placeholder = t("namePlaceholder");
+  setLabel("input-label", t("fieldLabel"));
+  setLabel("input-url", t("fieldUrl"));
+  const summary = document.querySelector(".advanced summary");
+  if (summary) summary.textContent = t("advanced");
+  setLabel("input-hibernate", t("fieldHibernate"));
+  document.getElementById("input-hibernate").placeholder = t("hibernatePlaceholder");
+  setLabel("input-ua", t("fieldUserAgent"));
+  document.getElementById("input-ua").placeholder = t("uaPlaceholder");
+  setLabel("input-muted", t("optMuted"));
+  setLabel("input-hide-preview", t("optHidePreview"));
+  setLabel("input-audio-muted", t("optAudioMuted"));
+  setLabel("input-show-badge", t("optShowBadge"));
+  setLabel("input-open-links-inside", t("optOpenLinksInside"));
+  setLabel("input-isolated-session", t("optIsolatedSession"));
+  setLabel("input-notify-title", t("optNotifyTitle"));
+  document.getElementById("btn-cancel-edit").textContent = t("cancelEdit");
+  document.getElementById("btn-submit").textContent = editingServiceId
+    ? t("saveSubmit")
+    : t("addSubmit");
+  document.getElementById("palette-input").placeholder = t("palettePlaceholder");
+}
 
 function getInitials(name) {
   return name
@@ -169,9 +234,9 @@ function renderSidebar() {
       (isHibernated ? " hibernated" : "");
 
     const flags = [];
-    if (isSecondary) flags.push("split");
-    if (isHibernated) flags.push("hibernado");
-    if (service.muted) flags.push("silenciado");
+    if (isSecondary) flags.push(t("flagSplit"));
+    if (isHibernated) flags.push(t("flagHibernated"));
+    if (service.muted) flags.push(t("flagMuted"));
     btn.title = flags.length > 0 ? `${service.name} (${flags.join(", ")})` : service.name;
 
     const icon = getIconMarkup(service);
@@ -241,7 +306,7 @@ function renderPresets() {
 
     const name = document.createElement("span");
     name.className = "preset-name";
-    name.textContent = preset.label || preset.name;
+    name.textContent = preset.key === "custom" ? t("customPreset") : preset.name;
 
     btn.appendChild(iconWrap);
     btn.appendChild(name);
@@ -276,7 +341,7 @@ function startEdit(service) {
   document.getElementById("input-open-links-inside").checked = Boolean(service.open_links_inside);
   document.getElementById("input-isolated-session").checked = Boolean(service.isolated_session);
   document.getElementById("input-notify-title").checked = Boolean(service.notify_on_title_change);
-  document.getElementById("btn-submit").textContent = "Salvar alterações";
+  document.getElementById("btn-submit").textContent = t("saveSubmit");
   document.getElementById("btn-cancel-edit").hidden = false;
   hideError();
   renderPresets();
@@ -288,7 +353,7 @@ function resetFormMode() {
   selectedPresetKey = null;
   document.getElementById("add-form").reset();
   document.getElementById("input-show-badge").checked = true;
-  document.getElementById("btn-submit").textContent = "Adicionar aplicativo";
+  document.getElementById("btn-submit").textContent = t("addSubmit");
   document.getElementById("btn-cancel-edit").hidden = true;
 }
 
@@ -319,12 +384,12 @@ function renderInstalledList() {
 
     const name = document.createElement("div");
     name.className = "installed-name";
-    name.textContent = service.muted ? `${service.name} (silenciado)` : service.name;
+    name.textContent = service.muted ? `${service.name} (${t("flagMuted")})` : service.name;
 
     const url = document.createElement("div");
     url.className = "installed-url";
     const hib = service.hibernate_after_minutes
-      ? ` · hiberna em ${service.hibernate_after_minutes} min`
+      ? ` · ${service.hibernate_after_minutes} ${t("hibernateSuffix")}`
       : "";
     url.textContent = service.url + hib;
 
@@ -339,7 +404,7 @@ function renderInstalledList() {
     const upBtn = document.createElement("button");
     upBtn.type = "button";
     upBtn.className = "mini-btn";
-    upBtn.title = "Mover para cima";
+    upBtn.title = t("moveUp");
     upBtn.textContent = "↑";
     upBtn.disabled = index === 0;
     upBtn.addEventListener("click", async () => {
@@ -350,7 +415,7 @@ function renderInstalledList() {
     const downBtn = document.createElement("button");
     downBtn.type = "button";
     downBtn.className = "mini-btn";
-    downBtn.title = "Mover para baixo";
+    downBtn.title = t("moveDown");
     downBtn.textContent = "↓";
     downBtn.disabled = index === services.length - 1;
     downBtn.addEventListener("click", async () => {
@@ -361,13 +426,13 @@ function renderInstalledList() {
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.className = "mini-btn";
-    editBtn.textContent = "Editar";
+    editBtn.textContent = t("edit");
     editBtn.addEventListener("click", () => startEdit(service));
 
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
     removeBtn.className = "danger-btn";
-    removeBtn.textContent = "Remover";
+    removeBtn.textContent = t("remove");
     removeBtn.addEventListener("click", async () => {
       const nextId = await invoke("remove_service", { serviceId: service.id });
       services = services.filter((s) => s.id !== service.id);
@@ -396,12 +461,12 @@ function renderInstalledList() {
 function renderDndButton() {
   const btn = document.getElementById("btn-dnd");
   btn.classList.toggle("dnd-active", dndEnabled);
-  btn.textContent = dndEnabled ? "Não perturbe: ON" : "Não perturbe";
+  btn.textContent = dndEnabled ? t("dndOn") : t("dndOff");
 }
 
 function renderLayoutButton() {
   const btn = document.getElementById("btn-layout");
-  btn.textContent = currentLayout === "side" ? "Layout: Lateral" : "Layout: Topo";
+  btn.textContent = currentLayout === "side" ? t("layoutSide") : t("layoutTop");
 }
 
 function renderPanel() {
@@ -411,15 +476,15 @@ function renderPanel() {
 
   const isEmpty = services.length === 0;
   document.getElementById("panel-title").textContent = isEmpty
-    ? "Bem-vindo ao Combox"
+    ? t("welcomeTitle")
     : editingServiceId
-      ? "Editar aplicativo"
-      : "Adicionar aplicativo";
+      ? t("editAppTitle")
+      : t("addAppTitle");
   document.getElementById("panel-subtitle").textContent = isEmpty
-    ? "Adicione apenas os aplicativos de comunicação que você usa."
+    ? t("welcomeSubtitle")
     : editingServiceId
-      ? "Atualize as configurações sem perder sua sessão."
-      : "Escolha um preset ou informe a URL de qualquer versão web.";
+      ? t("editAppSubtitle")
+      : t("addAppSubtitle");
   document.getElementById("btn-close-panel").hidden = isEmpty;
 
   renderLayoutButton();
@@ -434,7 +499,7 @@ function buildPaletteItems(query) {
 
   for (let i = 0; i < services.length; i += 1) {
     const svc = services[i];
-    const hint = i < 9 ? `Ctrl+${i + 1}` : "Abrir";
+    const hint = i < 9 ? `Ctrl+${i + 1}` : t("paletteOpenHint");
     items.push({
       label: svc.name,
       hint,
@@ -449,7 +514,7 @@ function buildPaletteItems(query) {
 
   if (services.length >= 2) {
     items.push({
-      label: secondaryId ? "Desativar Split View" : "Ativar Split View (lado a lado)",
+      label: secondaryId ? t("paletteSplitOff") : t("paletteSplitOn"),
       hint: "Ctrl+\\",
       action: async () => {
         await closePalette(false);
@@ -461,8 +526,8 @@ function buildPaletteItems(query) {
   }
 
   items.push({
-    label: "Adicionar / gerenciar aplicativos",
-    hint: "Ação",
+    label: t("paletteAdd"),
+    hint: t("paletteActionHint"),
     action: async () => {
       paletteOpen = false;
       await openPanel();
@@ -470,8 +535,8 @@ function buildPaletteItems(query) {
   });
 
   items.push({
-    label: dndEnabled ? "Desativar Não perturbe" : "Ativar Não perturbe",
-    hint: "Notificações",
+    label: dndEnabled ? t("paletteDndOff") : t("paletteDndOn"),
+    hint: t("paletteNotifHint"),
     action: async () => {
       dndEnabled = await invoke("set_dnd", { enabled: !dndEnabled });
       await closePalette(true);
@@ -479,8 +544,8 @@ function buildPaletteItems(query) {
   });
 
   items.push({
-    label: currentLayout === "side" ? "Mudar para abas no topo" : "Mudar para barra lateral",
-    hint: "Layout",
+    label: currentLayout === "side" ? t("paletteLayoutTop") : t("paletteLayoutSide"),
+    hint: t("paletteLayoutHint"),
     action: async () => {
       const next = currentLayout === "side" ? "top" : "side";
       currentLayout = await invoke("set_layout", { layout: next });
@@ -490,7 +555,7 @@ function buildPaletteItems(query) {
 
   if (activeId) {
     items.push({
-      label: "Recarregar aplicativo ativo",
+      label: t("paletteReload"),
       hint: "Ctrl+R",
       action: async () => {
         await closePalette(true);
@@ -520,7 +585,7 @@ function renderPalette() {
   if (paletteItems.length === 0) {
     const empty = document.createElement("div");
     empty.className = "palette-empty";
-    empty.textContent = "Nenhum resultado encontrado.";
+    empty.textContent = t("paletteEmpty");
     list.appendChild(empty);
     return;
   }
@@ -562,6 +627,7 @@ async function closePalette(restorePanelState = true) {
 }
 
 function renderAll() {
+  applyStaticTranslations();
   renderSidebar();
   renderPanel();
   renderPalette();
@@ -598,6 +664,7 @@ async function init() {
   services = await invoke("get_services");
   dndEnabled = await invoke("get_dnd");
   currentLayout = await invoke("get_layout");
+  currentLanguage = await invoke("get_language");
   secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
@@ -616,6 +683,11 @@ async function init() {
 
   await listen("layout-changed", (event) => {
     currentLayout = event.payload === "side" ? "side" : "top";
+    renderAll();
+  });
+
+  await listen("language-changed", (event) => {
+    currentLanguage = event.payload === "pt-BR" ? "pt-BR" : "en";
     renderAll();
   });
 
@@ -702,6 +774,35 @@ async function init() {
     renderPalette();
   });
 
+  document.getElementById("btn-lang").addEventListener("click", async () => {
+    const next = currentLanguage === "pt-BR" ? "en" : "pt-BR";
+    currentLanguage = await invoke("set_language", { language: next });
+    renderAll();
+  });
+
+  document.getElementById("btn-update").addEventListener("click", async () => {
+    hideError();
+    setStatus("");
+    const btn = document.getElementById("btn-update");
+    btn.disabled = true;
+    btn.textContent = t("checkingUpdates");
+    try {
+      const result = await invoke("check_for_updates");
+      if (result === "up_to_date") {
+        setStatus(t("upToDate"));
+      }
+    } catch (err) {
+      if (err === "updater_unconfigured") {
+        setStatus(t("updaterUnconfigured"));
+      } else {
+        showError(typeof err === "string" ? err : t("errorSave"));
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t("checkUpdates");
+    }
+  });
+
   document.getElementById("btn-layout").addEventListener("click", async () => {
     const next = currentLayout === "side" ? "top" : "side";
     currentLayout = await invoke("set_layout", { layout: next });
@@ -718,7 +819,7 @@ async function init() {
     try {
       await invoke("test_notification");
     } catch (err) {
-      showError(typeof err === "string" ? err : "Não foi possível enviar a notificação de teste.");
+      showError(typeof err === "string" ? err : t("errorTestNotif"));
     }
   });
 
@@ -844,7 +945,7 @@ async function init() {
         renderAll();
       }
     } catch (err) {
-      showError(typeof err === "string" ? err : "Não foi possível salvar o aplicativo.");
+      showError(typeof err === "string" ? err : t("errorSave"));
     } finally {
       submitBtn.disabled = false;
     }

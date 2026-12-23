@@ -79,6 +79,21 @@ cargo run
 - **CI (`.github/workflows/ci.yml`):** runs `cargo check` across `ubuntu-24.04`, `windows-latest`, and `macos-latest` on every push to `main` and pull request.
 - **Release (`.github/workflows/release.yml`):** triggered on `v*` tags (or manually via `workflow_dispatch`), builds native installers for Linux (`.deb`, `.AppImage`), Windows (`.msi`, `.exe`), and macOS (`.dmg`, `.app`, generating `icon.icns` automatically), and creates a draft GitHub Release.
 
+## Auto-update setup
+
+Combox includes `tauri-plugin-updater` pointing at:
+
+```text
+https://github.com/inaciocorrea/combox/releases/latest/download/latest.json
+```
+
+To enable signed auto-updates in production:
+
+1. Generate a signing keypair: `cargo tauri signer generate -w ~/.tauri/combox.key`
+2. Paste the generated public key into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+3. Add `TAURI_SIGNING_PRIVATE_KEY` (and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) as GitHub repository secrets.
+4. Set `includeUpdaterJson: true` in `.github/workflows/release.yml`.
+
 ## Configuration
 
 Services and preferences are stored in `config.json` inside your OS config directory (e.g. `~/.config/combox/` on Linux or `%APPDATA%\combox\` on Windows):

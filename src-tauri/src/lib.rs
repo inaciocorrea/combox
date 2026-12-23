@@ -27,6 +27,73 @@ const MAIN_WINDOW_LABEL: &str = "main";
 const SIDEBAR_LABEL: &str = "sidebar";
 const TRAY_ID: &str = "main-tray";
 
+/// Converts same-origin `blob:` notification icons into `data:` URIs before the
+/// native WebView2 `NotificationReceived` event fires, so OS toasts can render avatars.
+const NOTIFICATION_ICON_BRIDGE_JS: &str = r#"
+(() => {
+  if (window.__comboxNotifWrapped || typeof window.Notification !== "function") return;
+  window.__comboxNotifWrapped = true;
+  const NativeNotification = window.Notification;
+  const iconCache = new Map();
+
+  function blobToDataUrl(url) {
+    if (iconCache.has(url)) return Promise.resolve(iconCache.get(url));
+    return fetch(url)
+      .then((res) => res.blob())
+      .then(
+        (blob) =>
+          new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const result = typeof reader.result === "string" ? reader.result : null;
+              if (result) iconCache.set(url, result);
+              resolve(result);
+            };
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(blob);
+          })
+      )
+      .catch(() => null);
+  }
+
+  function WrappedNotification(title, options) {
+    const opts = options ? { ...options } : undefined;
+    if (opts && typeof opts.icon === "string" && opts.icon.startsWith("blob:")) {
+      const cached = iconCache.get(opts.icon);
+      if (cached) {
+        opts.icon = cached;
+        return new NativeNotification(title, opts);
+      }
+      const proxy = {
+        close() {},
+        onclick: null,
+        onerror: null,
+        onshow: null,
+        onclose: null,
+      };
+      blobToDataUrl(opts.icon).then((dataUrl) => {
+        if (dataUrl) opts.icon = dataUrl;
+        const real = new NativeNotification(title, opts);
+        real.onclick = proxy.onclick;
+        real.onerror = proxy.onerror;
+        real.onshow = proxy.onshow;
+        real.onclose = proxy.onclose;
+        proxy.close = () => real.close();
+      });
+      return proxy;
+    }
+    return new NativeNotification(title, opts);
+  }
+
+  Object.defineProperty(WrappedNotification, "permission", {
+    get: () => NativeNotification.permission,
+  });
+  WrappedNotification.requestPermission = NativeNotification.requestPermission.bind(NativeNotification);
+  WrappedNotification.prototype = NativeNotification.prototype;
+  window.Notification = WrappedNotification;
+})();
+"#;
+
 struct AppState {
     config: Mutex<AppConfig>,
     active_service: Mutex<Option<String>>,
@@ -424,6 +491,14 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+fn normalize_language(raw: &str) -> String {
+    if raw.eq_ignore_ascii_case("pt-br") || raw.eq_ignore_ascii_case("pt") {
+        "pt-BR".to_string()
+    } else {
+        "en".to_string()
     }
 }
 
@@ -1323,6 +1398,7 @@ fn create_service_webview(
     let svc_id_for_nav = service.id.clone();
 
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
+        .initialization_script(NOTIFICATION_ICON_BRIDGE_JS)
         .on_navigation(move |url| {
             let scheme = url.scheme();
             if scheme == "about" || scheme == "blob" || scheme == "data" {
@@ -1395,6 +1471,60 @@ fn get_services(state: State<'_, AppState>) -> Result<Vec<ServiceConfig>, String
 #[tauri::command]
 fn get_dnd(state: State<'_, AppState>) -> Result<bool, String> {
     Ok(state.config.lock().map_err(|e| e.to_string())?.dnd)
+}
+
+#[tauri::command]
+fn get_language(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(normalize_language(
+        &state.config.lock().map_err(|e| e.to_string())?.language,
+    ))
+}
+
+#[tauri::command]
+fn set_language(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    language: String,
+) -> Result<String, String> {
+    let normalized = normalize_language(&language);
+    {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.language = normalized.clone();
+        save_config(&cfg)?;
+    }
+    let _ = app.emit_to(SIDEBAR_LABEL, "language-changed", normalized.clone());
+    Ok(normalized)
+}
+
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<String, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let updater = match app.updater() {
+        Ok(u) => u,
+        Err(e) => {
+            let msg = e.to_string();
+            if msg.contains("pubkey") || msg.contains("key") || msg.contains("empty") {
+                return Err("updater_unconfigured".to_string());
+            }
+            return Err(msg);
+        }
+    };
+
+    match updater.check().await {
+        Ok(Some(update)) => {
+            let version = update.version.clone();
+            update
+                .download_and_install(|_, _| {}, || {})
+                .await
+                .map_err(|e| e.to_string())?;
+            app.restart();
+            #[allow(unreachable_code)]
+            Ok(version)
+        }
+        Ok(None) => Ok("up_to_date".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 #[tauri::command]
@@ -1864,6 +1994,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             config: Mutex::new(config.clone()),
             active_service: Mutex::new(first_service.clone()),
@@ -1879,6 +2011,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_services,
             get_dnd,
+            get_language,
+            set_language,
+            check_for_updates,
             get_layout,
             set_layout,
             set_dnd,

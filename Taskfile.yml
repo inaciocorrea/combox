@@ -5,18 +5,18 @@ vars:
 
 tasks:
   default:
-    desc: Lista os comandos disponíveis
+    desc: List available tasks
     cmds:
       - task --list
 
   dev:
-    desc: Executa o Combox em modo desenvolvimento no SO atual
+    desc: Run Combox in development mode on the current OS
     dir: "{{.TAURI_DIR}}"
     cmds:
       - cargo run
 
   dev:wsl:
-    desc: Executa no WSLg evitando erro de DMA-BUF/EGL do WebKitGTK
+    desc: Run on WSLg avoiding WebKitGTK DMA-BUF/EGL issues
     dir: "{{.TAURI_DIR}}"
     env:
       WEBKIT_DISABLE_DMABUF_RENDERER: "1"
@@ -24,51 +24,51 @@ tasks:
       - cargo run
 
   check:
-    desc: Valida compilação Rust sem gerar binário final
+    desc: Check Rust compilation without building a release binary
     dir: "{{.TAURI_DIR}}"
     cmds:
       - cargo check
 
   build:
-    desc: Gera o instalador/binário release para o SO atual
+    desc: Build release installer for the current OS
     dir: "{{.TAURI_DIR}}"
     cmds:
       - cargo tauri build
 
   build:release:
-    desc: Gera apenas o binário release (sem precisar de tauri-cli)
+    desc: Build release binary only (no tauri-cli required)
     dir: "{{.TAURI_DIR}}"
     cmds:
       - cargo build --release
 
   build:linux:
-    desc: Gera pacotes Linux (.deb / .AppImage) — requer execução em Linux
+    desc: Build Linux packages (.deb / .AppImage) — must run on Linux
     platforms: [linux]
     dir: "{{.TAURI_DIR}}"
     cmds:
       - cargo tauri build --bundles deb,appimage
 
   build:windows:
-    desc: Gera instaladores Windows (.msi / .exe) — requer execução em Windows
+    desc: Build Windows installers (.msi / .exe) — must run on Windows
     platforms: [windows]
     dir: "{{.TAURI_DIR}}"
     cmds:
       - cargo tauri build --bundles msi,nsis
 
   build:macos:
-    desc: Gera pacote macOS (.dmg / .app) — requer execução em macOS
+    desc: Build macOS packages (.dmg / .app) — must run on macOS
     platforms: [darwin]
     dir: "{{.TAURI_DIR}}"
     cmds:
       - cargo tauri build --bundles dmg,app
 
   tools:tauri-cli:
-    desc: Instala o tauri-cli para empacotamento multiplataforma
+    desc: Install tauri-cli v2 for multi-platform bundling
     cmds:
       - cargo install tauri-cli --version "^2" --locked
 
   clean:
-    desc: Remove artefatos de build Rust
+    desc: Remove Rust build artifacts
     dir: "{{.TAURI_DIR}}"
     cmds:
       - cargo clean

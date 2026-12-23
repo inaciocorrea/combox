@@ -75,6 +75,6 @@ jobs:
           args: ${{ matrix.args }}
           tagName: "v__VERSION__"
           releaseName: "Combox v__VERSION__"
-          releaseBody: "Instaladores do Combox para Windows (.msi / .exe), Linux (.deb / .AppImage) e macOS (.dmg / .app)."
+          releaseBody: "Combox installers for Windows (.msi / .exe), Linux (.deb / .AppImage), and macOS (.dmg / .app)."
           releaseDraft: true
           prerelease: false

@@ -18,6 +18,12 @@
       "desktop": {
         "schemes": ["combox", "whatsapp", "tg", "slack"]
       }
+    },
+    "updater": {
+      "endpoints": [
+        "https://github.com/inaciocorrea/combox/releases/latest/download/latest.json"
+      ],
+      "pubkey": ""
     }
   },
   "bundle": {
