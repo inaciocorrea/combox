@@ -2121,12 +2121,14 @@ pub fn run() {
 
             let app_for_notif = app.handle().clone();
             let _ = app.notification().on_action(move |event| {
-                let target_id = app_for_notif
-                    .state::<AppState>()
-                    .notification_targets
-                    .lock()
-                    .ok()
-                    .and_then(|map| map.get(&event.notification().id).cloned());
+                let target_id = event.notification().and_then(|notif| {
+                    app_for_notif
+                        .state::<AppState>()
+                        .notification_targets
+                        .lock()
+                        .ok()
+                        .and_then(|map| map.get(&notif.id()).cloned())
+                });
 
                 let app_clone = app_for_notif.clone();
                 tauri::async_runtime::spawn(async move {
