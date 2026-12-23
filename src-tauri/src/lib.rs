@@ -1555,14 +1555,14 @@ async fn check_for_updates(app: AppHandle) -> Result<String, String> {
 
     match updater.check().await {
         Ok(Some(update)) => {
-            let version = update.version.clone();
+            let _version = update.version.clone();
             update
                 .download_and_install(|_, _| {}, || {})
                 .await
                 .map_err(|e| e.to_string())?;
             app.restart();
             #[allow(unreachable_code)]
-            Ok(version)
+            Ok(_version)
         }
         Ok(None) => Ok("up_to_date".to_string()),
         Err(e) => Err(e.to_string()),
@@ -2126,7 +2126,7 @@ pub fn run() {
                     .notification_targets
                     .lock()
                     .ok()
-                    .and_then(|map| map.get(&event.id).cloned());
+                    .and_then(|map| map.get(&event.notification.id).cloned());
 
                 let app_clone = app_for_notif.clone();
                 tauri::async_runtime::spawn(async move {
