@@ -1,8 +1,26 @@
 # Combox
 
-Agregador desktop multiplataforma de aplicativos de comunicação feito em **Rust + Tauri 2**, usando o **WebView nativo do sistema** (`WebKitGTK` no Linux, `WKWebView` no macOS, `WebView2` no Windows).
+A lightweight, cross-platform desktop aggregator for web-based messaging apps (WhatsApp, Telegram, Slack, Discord, Teams, Google Chat, or any custom URL), built with **Rust + Tauri 2** using the operating system's **native WebView** (`WebView2` on Windows, `WebKitGTK` on Linux, `WKWebView` on macOS).
 
-## Pré-requisitos (Ubuntu 24.04)
+## Features
+
+- **Starts clean:** no apps are pre-installed — add only the services you use (presets included for WhatsApp, Telegram, Slack, Discord, Microsoft Teams, Google Chat, plus custom URLs).
+- **Low overhead:** native Rust shell with a vanilla HTML/CSS/JS UI and a **shared WebView2 environment** by default (only duplicate accounts on the same domain get an isolated `data_directory`).
+- **Two layouts:** compact **top tab bar** (default, preserving full horizontal width) or classic **side rail**, switchable live at any time.
+- **Split View (`Ctrl+\`):** view two messaging apps side by side.
+- **Quick-switch palette (`Ctrl+K`):** jump between apps, toggle Do Not Disturb, switch layout, toggle Split View, or reload active services.
+- **Keyboard shortcuts:** `Ctrl+1..9` to switch apps, `Ctrl+R` to reload, `Ctrl+K` for quick search, `Ctrl+\` for Split View.
+- **Notifications & privacy:**
+  - Unread badges on tabs/sidebar, tray tooltip, and taskbar/dock overlay.
+  - Native **WebView2 `NotificationReceived` bridge** forwarding real sender titles, message previews, and locally cached sender avatars to OS toasts.
+  - Per-service **hide message preview**, **mute notifications**, **mute audio**, **badge toggle**, **in-app links**, and **optional auto-hibernation**.
+  - Global **Do Not Disturb** mode (in the panel and tray menu).
+- **Deep links & single instance:** handles `whatsapp://`, `tg://`, `slack://`, and `combox://`, and routes `wa.me` / `t.me` links across apps inside Combox.
+- **Edit & reorder services:** update names, shortcuts, URLs, User-Agent, and per-app preferences without losing your session.
+
+## Prerequisites
+
+### Ubuntu 24.04 (Linux)
 
 ```bash
 sudo apt update && sudo apt install -y \
@@ -17,49 +35,54 @@ sudo apt update && sudo apt install -y \
   librsvg2-dev
 ```
 
-## Toolchain Rust via `mise`
+### Windows
+
+- Visual Studio Build Tools (C++ Desktop Development workload)
+- Rust toolchain (`rustup` or `mise`)
+- WebView2 Runtime (pre-installed on Windows 11)
+
+### macOS
+
+- Xcode Command Line Tools
+- Rust toolchain (`rustup` or `mise`)
+
+## Development
+
+Install Rust via [`mise`](https://mise.jdx.dev/) (optional — `rustup` works as well):
 
 ```bash
 mise install
 ```
 
-Verifique:
+Using [`Taskfile`](https://taskfile.dev/) (works identically on Windows, Linux, and macOS):
 
 ```bash
-mise exec -- rustc --version
-mise exec -- cargo --version
+task dev             # run in development mode on the current OS
+task dev:wsl         # run on WSLg with WEBKIT_DISABLE_DMABUF_RENDERER=1
+task check           # run cargo check
+task tools:tauri-cli # install tauri-cli v2
+task build           # build installer for the current OS
+task build:linux     # .deb and .AppImage (run on Linux)
+task build:windows   # .msi and .exe (run on Windows)
+task build:macos     # .dmg and .app (run on macOS)
 ```
 
-## Rodar em desenvolvimento
+Or run directly with Cargo:
 
 ```bash
 cd src-tauri
-mise exec -- cargo run
+cargo run
 ```
 
-## Build e desenvolvimento com `Taskfile`
+## Releases & CI/CD
 
-O repositório inclui um `Taskfile.yml` (para [`go-task`](https://taskfile.dev/)) que funciona igual em Linux, macOS e Windows:
+- **CI (`.github/workflows/ci.yml`):** runs `cargo check` across `ubuntu-24.04`, `windows-latest`, and `macos-latest` on every push to `main` and pull request.
+- **Release (`.github/workflows/release.yml`):** triggered on `v*` tags (or manually via `workflow_dispatch`), builds native installers for Linux (`.deb`, `.AppImage`), Windows (`.msi`, `.exe`), and macOS (`.dmg`, `.app`, generating `icon.icns` automatically), and creates a draft GitHub Release.
 
-```bash
-task dev            # roda em modo dev no SO atual
-task dev:wsl        # roda no WSLg sem erro de DMA-BUF/EGL
-task check          # valida compilação Rust
-task tools:tauri-cli # instala o tauri-cli v2
-task build          # gera instalador para o SO atual
-task build:linux    # .deb e .AppImage (no Linux)
-task build:windows  # .msi e .exe (no Windows)
-task build:macos    # .dmg e .app (no macOS)
-```
+## Configuration
 
-Como o **Tauri 2** compila instaladores nativos em cada SO (principalmente macOS `.dmg` e Linux WebKitGTK), o build completo para os três sistemas é automatizado em `.github/workflows/release.yml` via **GitHub Actions** (disparo manual ou ao criar uma tag `v*`).
+Services and preferences are stored in `config.json` inside your OS config directory (e.g. `~/.config/combox/` on Linux or `%APPDATA%\combox\` on Windows):
 
-## Configuração de serviços
-
-O Combox inicia **vazio** na primeira execução e exibe a tela para adicionar aplicativos (presets prontos para WhatsApp, Telegram, Slack, Discord, Teams e Google Chat, além de URL personalizada).
-
-Os serviços escolhidos ficam salvos em `~/.config/combox/config.json`, cada um com:
-
-- `data_directory` isolado em `~/.config/combox/sessions/<id>` (permite múltiplas contas do mesmo app);
-- `hibernate_after_minutes: null` (permanecem ativos para receber notificações continuamente);
-- links externos abertos no navegador padrão do sistema.
+- **Shared session by default** (`isolated_session: false`) to minimize browser process overhead.
+- **Automatic isolation** (`isolated_session: true`) when adding a second account on the same domain, storing its session in `sessions/<id>/`.
+- Cached notification avatars are saved in `notif-cache/`.
