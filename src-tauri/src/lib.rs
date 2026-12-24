@@ -101,6 +101,7 @@ struct AppState {
     hibernated: Mutex<HashSet<String>>,
     last_active: Mutex<HashMap<String, Instant>>,
     notification_targets: Mutex<HashMap<i32, String>>,
+    #[cfg(not(target_os = "windows"))]
     next_notification_id: Mutex<i32>,
 }
 
@@ -2364,6 +2365,7 @@ pub fn run() {
             hibernated: Mutex::new(HashSet::new()),
             last_active: Mutex::new(initial_last_active),
             notification_targets: Mutex::new(HashMap::new()),
+            #[cfg(not(target_os = "windows"))]
             next_notification_id: Mutex::new(1),
         })
         .on_menu_event(|app, event| {
