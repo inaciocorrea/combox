@@ -6,6 +6,10 @@ on:
       - main
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     strategy:
@@ -14,7 +18,7 @@ jobs:
         platform:
           - ubuntu-24.04
           - windows-latest
-          - macos-latest
+          - macos-14
 
     runs-on: ${{ matrix.platform }}
 
