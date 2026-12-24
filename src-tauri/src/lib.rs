@@ -1188,6 +1188,7 @@ fn setup_webview_hooks(
                     if args.PermissionKind(&mut kind).is_ok()
                         && kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
                     {
+                        eprintln!("[combox] PermissionRequested(NOTIFICATIONS) -> ALLOW");
                         let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
                     }
                 }
@@ -1202,6 +1203,33 @@ fn setup_webview_hooks(
                     let Some(args) = args else {
                         return Ok(());
                     };
+
+                    if let Ok(notification) = args.Notification() {
+                        let mut raw_title = PWSTR::null();
+                        let title_len = if notification.Title(&mut raw_title).is_ok() {
+                            take_pwstr(raw_title).len()
+                        } else {
+                            0
+                        };
+                        let mut raw_body = PWSTR::null();
+                        let body_len = if notification.Body(&mut raw_body).is_ok() {
+                            take_pwstr(raw_body).len()
+                        } else {
+                            0
+                        };
+                        let mut raw_icon = PWSTR::null();
+                        let icon_scheme = if notification.IconUri(&mut raw_icon).is_ok() {
+                            let uri = take_pwstr(raw_icon);
+                            uri.split(':').next().unwrap_or("none").to_string()
+                        } else {
+                            "err".to_string()
+                        };
+                        eprintln!(
+                            "[combox] NotificationReceived({service_id}): title_len={title_len}, body_len={body_len}, icon_scheme={icon_scheme}"
+                        );
+                    } else {
+                        eprintln!("[combox] NotificationReceived({service_id}): args.Notification() err");
+                    }
 
                     // Suppress completely when global DND or per-service mute is enabled.
                     if is_notifications_suppressed(&app, &service_id) {
