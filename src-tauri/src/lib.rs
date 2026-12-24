@@ -685,39 +685,86 @@ fn send_service_notification(
     body: String,
     icon_path: Option<String>,
 ) -> Result<(), String> {
-    let notif_id = {
-        let state = app.state::<AppState>();
-        let id = {
-            let Ok(mut next) = state.next_notification_id.lock() else {
-                return Err("notification state lock error".to_string());
-            };
-            let current = *next;
-            *next = next.wrapping_add(1).max(1);
-            current
+    #[cfg(target_os = "windows")]
+    {
+        use std::path::Path;
+        use tauri_winrt_notification::{IconCrop, Toast};
+
+        let app_id = {
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.display().to_string()))
+                .unwrap_or_default();
+            if exe_dir.ends_with(r"target\debug") || exe_dir.ends_with(r"target\release") {
+                Toast::POWERSHELL_APP_ID.to_string()
+            } else {
+                app.config().identifier.clone()
+            }
         };
-        if let Ok(mut map) = state.notification_targets.lock() {
-            map.insert(id, service_id.to_string());
-            // Keep the map bounded to avoid unbounded growth during long sessions.
-            if map.len() > 256 {
-                let oldest = id.wrapping_sub(256);
-                map.remove(&oldest);
+
+        let app_click = app.clone();
+        let svc_id_click = service_id.to_string();
+        let mut toast = Toast::new(&app_id)
+            .title(&title)
+            .text1(&body)
+            .on_activated(move |_| {
+                let app_clone = app_click.clone();
+                let svc_id = svc_id_click.clone();
+                tauri::async_runtime::spawn(async move {
+                    show_main_window(&app_clone);
+                    if perform_switch(&app_clone, &svc_id).is_ok() {
+                        let _ = app_clone.emit_to(SIDEBAR_LABEL, "service-activated", svc_id);
+                    }
+                });
+                Ok(())
+            });
+
+        if let Some(ref path) = icon_path {
+            let p = Path::new(path);
+            if p.exists() {
+                toast = toast.icon(p, IconCrop::Circular, &title);
             }
         }
-        id
-    };
 
-    let mut builder = app
-        .notification()
-        .builder()
-        .id(notif_id)
-        .title(title)
-        .body(body);
-
-    if let Some(path) = icon_path {
-        builder = builder.icon(path);
+        return toast.show().map_err(|e| e.to_string());
     }
 
-    builder.show().map_err(|e| e.to_string())
+    #[cfg(not(target_os = "windows"))]
+    {
+        let notif_id = {
+            let state = app.state::<AppState>();
+            let id = {
+                let Ok(mut next) = state.next_notification_id.lock() else {
+                    return Err("notification state lock error".to_string());
+                };
+                let current = *next;
+                *next = next.wrapping_add(1).max(1);
+                current
+            };
+            if let Ok(mut map) = state.notification_targets.lock() {
+                map.insert(id, service_id.to_string());
+                // Keep the map bounded to avoid unbounded growth during long sessions.
+                if map.len() > 256 {
+                    let oldest = id.wrapping_sub(256);
+                    map.remove(&oldest);
+                }
+            }
+            id
+        };
+
+        let mut builder = app
+            .notification()
+            .builder()
+            .id(notif_id)
+            .title(title)
+            .body(body);
+
+        if let Some(path) = icon_path {
+            builder = builder.icon(path);
+        }
+
+        builder.show().map_err(|e| e.to_string())
+    }
 }
 
 fn handle_title_change(app: &AppHandle, service_id: &str, service_name: &str, title: &str) {
