@@ -6,6 +6,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_zoom() -> f64 {
+    1.0
+}
+
+fn default_split_ratio() -> f64 {
+    0.5
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceConfig {
     pub id: String,
@@ -34,6 +42,8 @@ pub struct ServiceConfig {
     /// When false, shares the default WebView2 environment to save RAM.
     #[serde(default)]
     pub isolated_session: bool,
+    #[serde(default = "default_zoom")]
+    pub zoom: f64,
     pub enabled: bool,
 }
 
@@ -53,6 +63,8 @@ pub struct AppConfig {
     pub layout: String,
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: f64,
     pub services: Vec<ServiceConfig>,
 }
 
@@ -62,6 +74,7 @@ impl Default for AppConfig {
             dnd: false,
             layout: default_layout(),
             language: default_language(),
+            split_ratio: default_split_ratio(),
             services: Vec::new(),
         }
     }

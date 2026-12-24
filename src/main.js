@@ -119,6 +119,8 @@ let editingServiceId = null;
 let dndEnabled = false;
 let currentLayout = "top";
 let currentLanguage = "en";
+let splitRatio = 0.5;
+let autostartEnabled = false;
 const unreadCounts = new Map();
 const hibernatedIds = new Set();
 
@@ -152,6 +154,9 @@ function applyStaticTranslations() {
   paletteBtn.title = t("searchTitle");
 
   document.getElementById("btn-split").title = t("splitTitle");
+  document.getElementById("btn-split-swap").title = t("splitSwapTitle");
+  document.getElementById("btn-split-shrink").title = t("splitShrinkTitle");
+  document.getElementById("btn-split-grow").title = t("splitGrowTitle");
   document.getElementById("btn-add").title = t("addTitle");
   document.getElementById("btn-reload").title = t("reloadTitle");
   document.getElementById("btn-layout").title = t("layoutTitle");
@@ -159,6 +164,12 @@ function applyStaticTranslations() {
   langBtn.textContent = window.COMBOX_I18N?.[currentLanguage]?.label || currentLanguage.toUpperCase();
   langBtn.title = t("langToggleTitle");
   document.getElementById("btn-dnd").title = t("dndTitle");
+  const autoBtn = document.getElementById("btn-autostart");
+  autoBtn.textContent = autostartEnabled ? t("autostartOn") : t("autostartOff");
+  autoBtn.title = t("autostartTitle");
+  autoBtn.classList.toggle("autostart-active", autostartEnabled);
+  document.getElementById("memory-heading").textContent = t("memoryHeading");
+  document.getElementById("btn-refresh-mem").textContent = t("memoryRefresh");
   document.getElementById("btn-update").textContent = t("checkUpdates");
   document.getElementById("btn-test-notif").textContent = t("testNotif");
   document.getElementById("btn-close-panel").textContent = t("back");
@@ -295,8 +306,12 @@ function renderSidebar() {
     container.appendChild(btn);
   }
 
+  const splitOn = Boolean(secondaryId);
   document.getElementById("btn-split").hidden = services.length < 2;
-  document.getElementById("btn-split").classList.toggle("active", Boolean(secondaryId));
+  document.getElementById("btn-split").classList.toggle("active", splitOn);
+  document.getElementById("btn-split-swap").hidden = !splitOn || panelOpen;
+  document.getElementById("btn-split-shrink").hidden = !splitOn || panelOpen;
+  document.getElementById("btn-split-grow").hidden = !splitOn || panelOpen;
   document.getElementById("btn-add").classList.toggle("active", panelOpen);
   document.getElementById("btn-reload").hidden = services.length === 0 || panelOpen;
 }
@@ -401,7 +416,9 @@ function renderInstalledList() {
     const hib = service.hibernate_after_minutes
       ? ` · ${service.hibernate_after_minutes} ${t("hibernateSuffix")}`
       : "";
-    url.textContent = service.url + hib;
+    const zoomPct = Math.round((service.zoom || 1.0) * 100);
+    const zoomLabel = zoomPct !== 100 ? ` · ${zoomPct}%` : "";
+    url.textContent = service.url + hib + zoomLabel;
 
     meta.appendChild(name);
     meta.appendChild(url);
@@ -410,6 +427,23 @@ function renderInstalledList() {
 
     const actions = document.createElement("div");
     actions.className = "installed-actions";
+
+    const isHibernated = hibernatedIds.has(service.id);
+    const hibBtn = document.createElement("button");
+    hibBtn.type = "button";
+    hibBtn.className = "mini-btn";
+    hibBtn.textContent = isHibernated ? t("wake") : t("hibernate");
+    hibBtn.addEventListener("click", async () => {
+      if (isHibernated) {
+        activeId = service.id;
+        panelOpen = false;
+        renderAll();
+        await invoke("switch_service", { serviceId: service.id });
+      } else {
+        await invoke("hibernate_service", { serviceId: service.id });
+        refreshMemoryStats();
+      }
+    });
 
     const upBtn = document.createElement("button");
     upBtn.type = "button";
@@ -457,6 +491,7 @@ function renderInstalledList() {
       renderAll();
     });
 
+    actions.appendChild(hibBtn);
     actions.appendChild(upBtn);
     actions.appendChild(downBtn);
     actions.appendChild(editBtn);
@@ -655,11 +690,26 @@ function hideError() {
   el.hidden = true;
 }
 
+async function refreshMemoryStats() {
+  const el = document.getElementById("memory-stats");
+  el.textContent = t("memoryLoading");
+  try {
+    const stats = await invoke("get_memory_stats");
+    el.textContent = t("memoryFormat")
+      .replace("{total}", stats.total_mb.toFixed(1))
+      .replace("{rust}", stats.rust_mb.toFixed(1))
+      .replace("{count}", String(stats.process_count));
+  } catch {
+    el.textContent = "—";
+  }
+}
+
 async function openPanel() {
   panelOpen = true;
   hideError();
   renderAll();
   await invoke("set_panel_mode", { expanded: true });
+  refreshMemoryStats();
 }
 
 async function closePanel() {
@@ -675,10 +725,13 @@ async function init() {
   dndEnabled = await invoke("get_dnd");
   currentLayout = await invoke("get_layout");
   currentLanguage = resolveLanguage(await invoke("get_language"));
+  splitRatio = await invoke("get_split_ratio");
+  autostartEnabled = await invoke("get_autostart").catch(() => false);
   secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
   renderAll();
+  if (panelOpen) refreshMemoryStats();
 
   await listen("service-unread", (event) => {
     const { service_id, count } = event.payload;
@@ -772,6 +825,30 @@ async function init() {
     panelOpen = false;
     renderAll();
   });
+
+  document.getElementById("btn-split-swap").addEventListener("click", async () => {
+    secondaryId = await invoke("swap_split");
+    renderAll();
+  });
+
+  document.getElementById("btn-split-shrink").addEventListener("click", async () => {
+    splitRatio = await invoke("set_split_ratio", { ratio: splitRatio - 0.05 });
+  });
+
+  document.getElementById("btn-split-grow").addEventListener("click", async () => {
+    splitRatio = await invoke("set_split_ratio", { ratio: splitRatio + 0.05 });
+  });
+
+  document.getElementById("btn-autostart").addEventListener("click", async () => {
+    try {
+      autostartEnabled = await invoke("set_autostart", { enabled: !autostartEnabled });
+      renderAll();
+    } catch (err) {
+      showError(typeof err === "string" ? err : t("errorSave"));
+    }
+  });
+
+  document.getElementById("btn-refresh-mem").addEventListener("click", refreshMemoryStats);
 
   document.getElementById("palette-backdrop").addEventListener("click", async (event) => {
     if (event.target.id === "palette-backdrop") {
@@ -891,6 +968,28 @@ async function init() {
       secondaryId = await invoke("toggle_split");
       panelOpen = false;
       renderAll();
+      return;
+    }
+
+    if ((event.key === "+" || event.key === "=") && activeId && !panelOpen) {
+      event.preventDefault();
+      const svc = services.find((s) => s.id === activeId);
+      const nextZoom = (svc?.zoom || 1.0) + 0.1;
+      await invoke("set_service_zoom", { serviceId: activeId, zoom: nextZoom });
+      return;
+    }
+
+    if (event.key === "-" && activeId && !panelOpen) {
+      event.preventDefault();
+      const svc = services.find((s) => s.id === activeId);
+      const nextZoom = (svc?.zoom || 1.0) - 0.1;
+      await invoke("set_service_zoom", { serviceId: activeId, zoom: nextZoom });
+      return;
+    }
+
+    if (event.key === "0" && activeId && !panelOpen) {
+      event.preventDefault();
+      await invoke("set_service_zoom", { serviceId: activeId, zoom: 1.0 });
       return;
     }
 

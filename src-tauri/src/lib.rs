@@ -18,6 +18,7 @@ use tauri::{
     window::WindowBuilder,
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent,
 };
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
@@ -105,6 +106,13 @@ struct AppState {
     last_active: Mutex<HashMap<String, Instant>>,
     notification_targets: Mutex<HashMap<i32, String>>,
     next_notification_id: Mutex<i32>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct MemoryStats {
+    total_mb: f64,
+    rust_mb: f64,
+    process_count: usize,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -512,6 +520,20 @@ fn normalize_language(raw: &str) -> String {
     }
 }
 
+fn clamp_zoom(z: f64) -> f64 {
+    if !z.is_finite() {
+        return 1.0;
+    }
+    (z.clamp(0.5, 2.0) * 100.0).round() / 100.0
+}
+
+fn clamp_split_ratio(r: f64) -> f64 {
+    if !r.is_finite() {
+        return 0.5;
+    }
+    (r.clamp(0.25, 0.75) * 100.0).round() / 100.0
+}
+
 fn normalize_layout(raw: &str) -> String {
     if raw.eq_ignore_ascii_case("side") {
         "side".to_string()
@@ -566,11 +588,17 @@ fn sync_layout(app: &AppHandle) {
     let expanded = state.panel_expanded.lock().map(|g| *g).unwrap_or(false);
     let active_id = state.active_service.lock().ok().and_then(|g| g.clone());
     let secondary_id = state.secondary_service.lock().ok().and_then(|g| g.clone());
-    let (layout, services) = state
+    let (layout, split_ratio, services) = state
         .config
         .lock()
-        .map(|g| (normalize_layout(&g.layout), g.services.clone()))
-        .unwrap_or_else(|_| ("top".to_string(), Vec::new()));
+        .map(|g| {
+            (
+                normalize_layout(&g.layout),
+                clamp_split_ratio(g.split_ratio),
+                g.services.clone(),
+            )
+        })
+        .unwrap_or_else(|_| ("top".to_string(), 0.5, Vec::new()));
 
     let scale = window.scale_factor().unwrap_or(1.0);
     let inner = window.inner_size().unwrap_or_default().to_logical::<f64>(scale);
@@ -592,11 +620,11 @@ fn sync_layout(app: &AppHandle) {
         .is_some_and(|sec| active_id.as_deref() != Some(sec));
 
     if split_active {
-        let half_w = ((size.width - 2.0) / 2.0).max(1.0);
+        let left_w = ((size.width - 2.0) * split_ratio).max(1.0);
         let left_pos = pos;
-        let left_size = LogicalSize::new(half_w, size.height);
-        let right_pos = LogicalPosition::new(pos.x + half_w + 2.0, pos.y);
-        let right_size = LogicalSize::new((size.width - half_w - 2.0).max(1.0), size.height);
+        let left_size = LogicalSize::new(left_w, size.height);
+        let right_pos = LogicalPosition::new(pos.x + left_w + 2.0, pos.y);
+        let right_size = LogicalSize::new((size.width - left_w - 2.0).max(1.0), size.height);
 
         for svc in services.iter().filter(|s| s.enabled) {
             if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
@@ -1358,6 +1386,27 @@ fn setup_webview_hooks(
                         let _ = app_clone.emit_to(SIDEBAR_LABEL, "open-palette", ());
                     });
                     let _ = args.SetHandled(true);
+                } else if vk == 0xBB || vk == 0x6B {
+                    // Ctrl++ / Ctrl+= -> zoom in active service
+                    let app_clone = app_for_keys.clone();
+                    let _ = app_for_keys.run_on_main_thread(move || {
+                        adjust_active_zoom(&app_clone, Some(0.1));
+                    });
+                    let _ = args.SetHandled(true);
+                } else if vk == 0xBD || vk == 0x6D {
+                    // Ctrl+- -> zoom out active service
+                    let app_clone = app_for_keys.clone();
+                    let _ = app_for_keys.run_on_main_thread(move || {
+                        adjust_active_zoom(&app_clone, Some(-0.1));
+                    });
+                    let _ = args.SetHandled(true);
+                } else if vk == 0x30 || vk == 0x60 {
+                    // Ctrl+0 -> reset zoom
+                    let app_clone = app_for_keys.clone();
+                    let _ = app_for_keys.run_on_main_thread(move || {
+                        adjust_active_zoom(&app_clone, None);
+                    });
+                    let _ = args.SetHandled(true);
                 } else if vk == 0xDC {
                     // Ctrl+\ -> toggle split view
                     let app_clone = app_for_keys.clone();
@@ -1489,6 +1538,11 @@ fn create_service_webview(
         service.audio_muted,
     );
 
+    let zoom = clamp_zoom(service.zoom);
+    if (zoom - 1.0).abs() > f64::EPSILON {
+        let _ = webview.set_zoom(zoom);
+    }
+
     if visible {
         let _ = webview.show();
         let _ = webview.set_focus();
@@ -1608,6 +1662,209 @@ fn set_panel_mode(app: AppHandle, state: State<'_, AppState>, expanded: bool) ->
     Ok(())
 }
 
+fn apply_service_zoom(app: &AppHandle, service_id: &str, new_zoom: f64) -> Result<f64, String> {
+    let clamped = clamp_zoom(new_zoom);
+    {
+        let state = app.state::<AppState>();
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let svc = cfg
+            .services
+            .iter_mut()
+            .find(|s| s.id == service_id)
+            .ok_or_else(|| format!("Service '{service_id}' not found"))?;
+        svc.zoom = clamped;
+        save_config(&cfg)?;
+    }
+
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        if let Some(wv) = window.get_webview(&service_label(service_id)) {
+            let _ = wv.set_zoom(clamped);
+        }
+    }
+
+    emit_services_updated(app);
+    Ok(clamped)
+}
+
+fn adjust_active_zoom(app: &AppHandle, delta: Option<f64>) {
+    let active_and_zoom = {
+        let state = app.state::<AppState>();
+        let active = state.active_service.lock().ok().and_then(|g| g.clone());
+        let zoom = active.as_deref().and_then(|id| {
+            state
+                .config
+                .lock()
+                .ok()
+                .and_then(|cfg| cfg.services.iter().find(|s| s.id == id).map(|s| s.zoom))
+        });
+        active.zip(zoom)
+    };
+
+    if let Some((id, current)) = active_and_zoom {
+        let target = match delta {
+            Some(d) => current + d,
+            None => 1.0,
+        };
+        let _ = apply_service_zoom(app, &id, target);
+    }
+}
+
+#[tauri::command]
+fn set_service_zoom(app: AppHandle, service_id: String, zoom: f64) -> Result<f64, String> {
+    apply_service_zoom(&app, &service_id, zoom)
+}
+
+#[tauri::command]
+fn get_split_ratio(state: State<'_, AppState>) -> Result<f64, String> {
+    Ok(clamp_split_ratio(
+        state.config.lock().map_err(|e| e.to_string())?.split_ratio,
+    ))
+}
+
+#[tauri::command]
+fn set_split_ratio(app: AppHandle, state: State<'_, AppState>, ratio: f64) -> Result<f64, String> {
+    let clamped = clamp_split_ratio(ratio);
+    {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.split_ratio = clamped;
+        save_config(&cfg)?;
+    }
+    sync_layout(&app);
+    Ok(clamped)
+}
+
+#[tauri::command]
+fn swap_split(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let (new_active, new_secondary) = {
+        let mut active = state.active_service.lock().map_err(|e| e.to_string())?;
+        let mut secondary = state.secondary_service.lock().map_err(|e| e.to_string())?;
+        if active.is_some() && secondary.is_some() {
+            let old_active = active.clone();
+            *active = secondary.clone();
+            *secondary = old_active;
+        }
+        (active.clone(), secondary.clone())
+    };
+    apply_visibility(&app);
+    emit_split_state(&app);
+    if let Some(id) = new_active {
+        let _ = app.emit_to(SIDEBAR_LABEL, "service-activated", id);
+    }
+    Ok(new_secondary)
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let manager = app.autolaunch();
+    if enabled {
+        manager.enable().map_err(|e| e.to_string())?;
+    } else {
+        manager.disable().map_err(|e| e.to_string())?;
+    }
+    manager.is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_memory_stats() -> MemoryStats {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = r#"
+$ids = (Get-Process combox -ErrorAction SilentlyContinue).Id
+$procs = Get-CimInstance Win32_Process | Where-Object {
+  $_.Name -eq 'combox.exe' -or (
+    $_.Name -eq 'msedgewebview2.exe' -and (
+      $ids -contains $_.ParentProcessId -or $_.CommandLine -match 'combox'
+    )
+  )
+}
+$total = ($procs | Measure-Object WorkingSetSize -Sum).Sum / 1MB
+$rust = ($procs | Where-Object { $_.Name -eq 'combox.exe' } | Measure-Object WorkingSetSize -Sum).Sum / 1MB
+"$($procs.Count)|$([math]::Round($total,1))|$([math]::Round($rust,1))"
+"#;
+        if let Ok(output) = Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let parts: Vec<&str> = text.trim().split('|').collect();
+            if parts.len() == 3 {
+                let count = parts[0].trim().parse::<usize>().unwrap_or(0);
+                let total = parts[1].trim().replace(',', ".").parse::<f64>().unwrap_or(0.0);
+                let rust = parts[2].trim().replace(',', ".").parse::<f64>().unwrap_or(0.0);
+                return MemoryStats {
+                    total_mb: total,
+                    rust_mb: rust,
+                    process_count: count,
+                };
+            }
+        }
+        return MemoryStats {
+            total_mb: 0.0,
+            rust_mb: 0.0,
+            process_count: 1,
+        };
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let page_size = 4096.0_f64;
+        let read_rss_mb = |pid: &str| -> f64 {
+            let path = format!("/proc/{pid}/statm");
+            if let Ok(content) = fs::read_to_string(path) {
+                if let Some(rss_pages) = content.split_whitespace().nth(1) {
+                    if let Ok(pages) = rss_pages.parse::<f64>() {
+                        return (pages * page_size) / (1024.0 * 1024.0);
+                    }
+                }
+            }
+            0.0
+        };
+        let rust_mb = read_rss_mb("self");
+        let mut total_mb = rust_mb;
+        let mut process_count = 1usize;
+        if let Ok(entries) = fs::read_dir("/proc") {
+            let my_pid = std::process::id().to_string();
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name == my_pid || !name.chars().all(|c| c.is_ascii_digit()) {
+                    continue;
+                }
+                if let Ok(comm) = fs::read_to_string(format!("/proc/{name}/comm")) {
+                    let c = comm.trim();
+                    if c == "WebKitWebProcess" || c == "WebKitNetworkProcess" {
+                        total_mb += read_rss_mb(&name);
+                        process_count += 1;
+                    }
+                }
+            }
+        }
+        return MemoryStats {
+            total_mb: (total_mb * 10.0).round() / 10.0,
+            rust_mb: (rust_mb * 10.0).round() / 10.0,
+            process_count,
+        };
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        MemoryStats {
+            total_mb: 0.0,
+            rust_mb: 0.0,
+            process_count: 1,
+        }
+    }
+}
+
 #[tauri::command]
 fn get_split_state(state: State<'_, AppState>) -> Result<Option<String>, String> {
     Ok(state.secondary_service.lock().map_err(|e| e.to_string())?.clone())
@@ -1704,6 +1961,7 @@ async fn add_service(
             show_badge,
             open_links_inside,
             isolated_session,
+            zoom: 1.0,
             enabled: true,
         };
         cfg.services.push(svc.clone());
@@ -2035,6 +2293,10 @@ pub fn run() {
                 }
             }
         }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -2065,8 +2327,15 @@ pub fn run() {
             set_dnd,
             toggle_mute_service,
             get_split_state,
+            get_split_ratio,
+            set_split_ratio,
+            swap_split,
             set_split_service,
             toggle_split,
+            set_service_zoom,
+            get_autostart,
+            set_autostart,
+            get_memory_stats,
             set_panel_mode,
             switch_service,
             add_service,
@@ -2081,10 +2350,12 @@ pub fn run() {
         .setup(move |app| {
             setup_tray(app.handle(), initial_dnd)?;
 
+            let start_minimized = std::env::args().any(|a| a == "--minimized");
             let window = WindowBuilder::new(app, MAIN_WINDOW_LABEL)
                 .title("Combox")
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(640.0, 480.0)
+                .visible(!start_minimized)
                 .build()?;
 
             let sidebar = WebviewBuilder::new(SIDEBAR_LABEL, WebviewUrl::App("index.html".into()));

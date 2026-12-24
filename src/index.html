@@ -14,6 +14,15 @@
           <button id="btn-palette" class="cmd-btn" type="button" title="Busca rápida (Ctrl+K)">
             Buscar <span>Ctrl+K</span>
           </button>
+          <button id="btn-split-shrink" class="icon-btn split-ctrl" type="button" hidden>
+            ‹
+          </button>
+          <button id="btn-split-swap" class="icon-btn split-ctrl" type="button" hidden>
+            ⇄
+          </button>
+          <button id="btn-split-grow" class="icon-btn split-ctrl" type="button" hidden>
+            ›
+          </button>
           <button id="btn-split" class="icon-btn" type="button" title="Split View — dois apps lado a lado (Ctrl+\)">
             ◫
           </button>
@@ -44,6 +53,9 @@
               </button>
               <button id="btn-dnd" class="secondary-btn" type="button">
                 Do not disturb
+              </button>
+              <button id="btn-autostart" class="secondary-btn" type="button">
+                Start at login: OFF
               </button>
               <button id="btn-update" class="secondary-btn" type="button">
                 Check updates
@@ -132,6 +144,16 @@
                 </button>
               </div>
             </form>
+          </section>
+
+          <section id="memory-section" class="section memory-card">
+            <div class="memory-row">
+              <div>
+                <h2 id="memory-heading">Memory usage</h2>
+                <p id="memory-stats" class="memory-text">—</p>
+              </div>
+              <button id="btn-refresh-mem" class="mini-btn" type="button">Refresh</button>
+            </div>
           </section>
 
           <section id="installed-section" class="section" hidden>
