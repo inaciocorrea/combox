@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,11 +8,11 @@
   </head>
   <body>
     <div id="layout" class="layout" data-layout="top">
-      <nav class="bar" aria-label="Serviços">
+      <nav class="bar" aria-label="Services">
         <div id="services" class="services"></div>
         <div class="bar-actions">
-          <button id="btn-palette" class="cmd-btn" type="button" title="Busca rápida (Ctrl+K)">
-            Buscar <span>Ctrl+K</span>
+          <button id="btn-palette" class="cmd-btn" type="button" title="Quick search (Ctrl+K)">
+            Search <span>Ctrl+K</span>
           </button>
           <button id="btn-split-shrink" class="icon-btn split-ctrl" type="button" hidden>
             ‹
@@ -23,13 +23,13 @@
           <button id="btn-split-grow" class="icon-btn split-ctrl" type="button" hidden>
             ›
           </button>
-          <button id="btn-split" class="icon-btn" type="button" title="Split View — dois apps lado a lado (Ctrl+\)">
+          <button id="btn-split" class="icon-btn" type="button" title="Split View — two apps side by side (Ctrl+\)">
             ◫
           </button>
-          <button id="btn-add" class="icon-btn" type="button" title="Adicionar ou gerenciar aplicativos">
+          <button id="btn-add" class="icon-btn" type="button" title="Add or manage apps">
             +
           </button>
-          <button id="btn-reload" class="icon-btn" type="button" title="Recarregar serviço ativo">
+          <button id="btn-reload" class="icon-btn" type="button" title="Reload active app">
             ↻
           </button>
         </div>
@@ -39,137 +39,199 @@
         <div class="panel-inner">
           <header class="panel-header">
             <div>
-              <h1 id="panel-title">Adicionar aplicativo</h1>
+              <h1 id="panel-title">Add app</h1>
               <p id="panel-subtitle" class="subtitle">
-                Escolha um preset ou informe a URL de qualquer versão web.
+                Pick a preset or enter the URL of any web app.
               </p>
             </div>
-            <div class="header-actions">
-              <button id="btn-lang" class="secondary-btn" type="button">
-                EN
-              </button>
-              <button id="btn-layout" class="secondary-btn" type="button">
-                Layout: Top
-              </button>
-              <button id="btn-dnd" class="secondary-btn" type="button">
-                Do not disturb
-              </button>
-              <button id="btn-autostart" class="secondary-btn" type="button">
-                Start at login: OFF
-              </button>
-              <button id="btn-update" class="secondary-btn" type="button">
-                Check updates
-              </button>
-              <button id="btn-test-notif" class="secondary-btn" type="button">
-                Test notification
-              </button>
-              <button id="btn-close-panel" class="secondary-btn" type="button" hidden>
-                Back
-              </button>
-            </div>
+            <button id="btn-close-panel" class="secondary-btn" type="button" hidden>
+              Back
+            </button>
           </header>
+
+          <nav id="panel-tabs" class="panel-tabs" aria-label="Settings sections">
+            <button id="tab-apps" class="panel-tab active" type="button" data-tab="apps">Apps</button>
+            <button id="tab-general" class="panel-tab" type="button" data-tab="general">General</button>
+            <button id="tab-system" class="panel-tab" type="button" data-tab="system">System</button>
+          </nav>
+
           <p id="status-message" class="status-message" hidden></p>
 
-          <section class="section">
-            <h2>Presets rápidos</h2>
-            <div id="presets" class="presets-grid"></div>
-          </section>
+          <!-- Tab: Apps -->
+          <div id="pane-apps" class="tab-pane">
+            <section id="installed-section" class="section" hidden>
+              <h2 id="installed-heading">Added apps</h2>
+              <div id="installed-list" class="installed-list"></div>
+            </section>
 
-          <section class="section">
-            <form id="add-form" class="form">
-              <div class="form-row">
-                <label class="field grow">
-                  <span>Nome</span>
-                  <input id="input-name" type="text" placeholder="Ex.: WhatsApp Trabalho" required />
-                </label>
-                <label class="field short">
-                  <span>Sigla</span>
-                  <input id="input-label" type="text" maxlength="3" placeholder="WA" />
-                </label>
-              </div>
+            <section class="section">
+              <h2 id="presets-heading">Quick presets</h2>
+              <div id="presets" class="presets-grid"></div>
+            </section>
 
-              <label class="field">
-                <span>URL</span>
-                <input id="input-url" type="text" placeholder="https://web.whatsapp.com" required />
-              </label>
+            <section class="section">
+              <form id="add-form" class="form">
+                <div class="form-row">
+                  <label class="field grow">
+                    <span>Name</span>
+                    <input id="input-name" type="text" placeholder="e.g. Work WhatsApp" required />
+                  </label>
+                  <label class="field short">
+                    <span>Short</span>
+                    <input id="input-label" type="text" maxlength="3" placeholder="WA" />
+                  </label>
+                </div>
 
-              <details class="advanced">
-                <summary>Opções avançadas</summary>
                 <label class="field">
-                  <span>Hibernar após inatividade (minutos, vazio = sempre ativo)</span>
-                  <input id="input-hibernate" type="number" min="1" step="1" placeholder="Ex.: 30" />
+                  <span>URL</span>
+                  <input id="input-url" type="text" placeholder="https://web.whatsapp.com" required />
                 </label>
-                <label class="field">
-                  <span>User-Agent personalizado (opcional)</span>
-                  <input id="input-ua" type="text" placeholder="Usar padrão do sistema" />
-                </label>
-                <label class="checkbox-field">
-                  <input id="input-muted" type="checkbox" />
-                  <span>Silenciar notificações deste aplicativo</span>
-                </label>
-                <label class="checkbox-field">
-                  <input id="input-hide-preview" type="checkbox" />
-                  <span>Ocultar prévia da mensagem nas notificações (privacidade)</span>
-                </label>
-                <label class="checkbox-field">
-                  <input id="input-audio-muted" type="checkbox" />
-                  <span>Silenciar áudio deste aplicativo</span>
-                </label>
-                <label class="checkbox-field">
-                  <input id="input-show-badge" type="checkbox" checked />
-                  <span>Exibir badge de mensagens não lidas</span>
-                </label>
-                <label class="checkbox-field">
-                  <input id="input-open-links-inside" type="checkbox" />
-                  <span>Abrir links externos dentro do Combox</span>
-                </label>
-                <label class="checkbox-field">
-                  <input id="input-isolated-session" type="checkbox" />
-                  <span>Sessão isolada (usa mais RAM — necessário só para 2ª conta do mesmo app)</span>
-                </label>
-                <label class="checkbox-field">
-                  <input id="input-notify-title" type="checkbox" />
-                  <span>Notificar quando o contador do título aumentar (fallback para apps sem notificação nativa)</span>
-                </label>
-              </details>
 
-              <p id="form-error" class="error" hidden></p>
+                <details class="advanced">
+                  <summary>Advanced options</summary>
 
-              <div class="form-actions">
-                <button id="btn-cancel-edit" class="secondary-btn" type="button" hidden>
-                  Cancelar edição
-                </button>
-                <button id="btn-submit" class="primary-btn" type="submit">
-                  Adicionar aplicativo
-                </button>
+                  <div class="options-group">
+                    <h3 id="group-notifications">Notifications</h3>
+                    <label class="checkbox-field">
+                      <input id="input-muted" type="checkbox" />
+                      <span>Mute notifications for this app</span>
+                    </label>
+                    <label class="checkbox-field">
+                      <input id="input-hide-preview" type="checkbox" />
+                      <span>Hide message preview in notifications (privacy)</span>
+                    </label>
+                    <label class="checkbox-field">
+                      <input id="input-show-badge" type="checkbox" checked />
+                      <span>Show unread message badge</span>
+                    </label>
+                    <label class="checkbox-field">
+                      <input id="input-notify-title" type="checkbox" />
+                      <span>Notify when tab title counter increases (fallback)</span>
+                    </label>
+                  </div>
+
+                  <div class="options-group">
+                    <h3 id="group-privacy-perf">Behavior &amp; performance</h3>
+                    <label class="checkbox-field">
+                      <input id="input-audio-muted" type="checkbox" />
+                      <span>Mute audio for this app</span>
+                    </label>
+                    <label class="checkbox-field">
+                      <input id="input-open-links-inside" type="checkbox" />
+                      <span>Open external links inside Combox</span>
+                    </label>
+                    <label class="checkbox-field">
+                      <input id="input-isolated-session" type="checkbox" />
+                      <span>Isolated session (uses more RAM — only needed for a 2nd account)</span>
+                    </label>
+                    <div class="form-row advanced-inputs">
+                      <label class="field grow">
+                        <span>Hibernate after inactivity (minutes, blank = always active)</span>
+                        <input id="input-hibernate" type="number" min="1" step="1" placeholder="e.g. 30" />
+                      </label>
+                      <label class="field grow">
+                        <span>Custom User-Agent (optional)</span>
+                        <input id="input-ua" type="text" placeholder="Use system default" />
+                      </label>
+                    </div>
+                  </div>
+                </details>
+
+                <p id="form-error" class="error" hidden></p>
+
+                <div class="form-actions">
+                  <button id="btn-cancel-edit" class="secondary-btn" type="button" hidden>
+                    Cancel edit
+                  </button>
+                  <button id="btn-submit" class="primary-btn" type="submit">
+                    Add app
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
+
+          <!-- Tab: General -->
+          <div id="pane-general" class="tab-pane" hidden>
+            <div class="settings-card">
+              <div class="settings-info">
+                <h3 id="card-layout-title">Bar layout</h3>
+                <p id="card-layout-desc">Choose compact tabs at the top or a classic vertical rail on the left.</p>
               </div>
-            </form>
-          </section>
+              <div class="segmented" role="group" aria-label="Bar layout">
+                <button id="btn-layout-top" class="seg-btn" type="button">Top tab bar</button>
+                <button id="btn-layout-side" class="seg-btn" type="button">Side rail</button>
+              </div>
+            </div>
 
-          <section id="memory-section" class="section memory-card">
-            <div class="memory-row">
-              <div>
-                <h2 id="memory-heading">Memory usage</h2>
+            <div class="settings-card">
+              <div class="settings-info">
+                <h3 id="card-language-title">Language</h3>
+                <p id="card-language-desc">Interface language (saved automatically).</p>
+              </div>
+              <button id="btn-lang" class="secondary-btn" type="button">EN</button>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-info">
+                <h3 id="card-startup-title">Startup</h3>
+                <p id="card-startup-desc">Launch Combox minimized to the system tray when you log in.</p>
+              </div>
+              <button id="btn-autostart" class="secondary-btn" type="button">Start at login: OFF</button>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-info">
+                <h3 id="card-dnd-title">Notifications</h3>
+                <p id="card-dnd-desc">Pause all desktop notifications globally or test delivery.</p>
+              </div>
+              <div class="settings-actions">
+                <button id="btn-dnd" class="secondary-btn" type="button">Do not disturb</button>
+                <button id="btn-test-notif" class="secondary-btn" type="button">Test notification</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: System -->
+          <div id="pane-system" class="tab-pane" hidden>
+            <div class="settings-card">
+              <div class="settings-info">
+                <h3 id="memory-heading">Memory usage</h3>
                 <p id="memory-stats" class="memory-text">—</p>
               </div>
               <button id="btn-refresh-mem" class="mini-btn" type="button">Refresh</button>
             </div>
-          </section>
 
-          <section id="installed-section" class="section" hidden>
-            <h2>Aplicativos adicionados</h2>
-            <div id="installed-list" class="installed-list"></div>
-          </section>
+            <div class="settings-card">
+              <div class="settings-info">
+                <h3 id="card-updates-title">Updates</h3>
+                <p id="card-updates-desc">Check GitHub Releases for a newer version of Combox.</p>
+              </div>
+              <button id="btn-update" class="secondary-btn" type="button">Check updates</button>
+            </div>
+
+            <div class="settings-card shortcuts-card">
+              <h3 id="card-shortcuts-title">Keyboard shortcuts</h3>
+              <div class="shortcuts-grid">
+                <span id="sc-palette">Quick-switch palette</span><kbd>Ctrl + K</kbd>
+                <span id="sc-split">Toggle Split View</span><kbd>Ctrl + \</kbd>
+                <span id="sc-switch">Switch to app by position</span><kbd>Ctrl + 1..9</kbd>
+                <span id="sc-reload">Reload active app</span><kbd>Ctrl + R</kbd>
+                <span id="sc-zoom">Zoom in / out / reset</span><kbd>Ctrl + / - / 0</kbd>
+                <span id="sc-close">Close panel or palette</span><kbd>Esc</kbd>
+              </div>
+            </div>
+          </div>
         </div>
       </main>
 
       <div id="palette-backdrop" class="palette-backdrop" hidden>
-        <div class="palette" role="dialog" aria-modal="true" aria-label="Busca rápida">
+        <div class="palette" role="dialog" aria-modal="true" aria-label="Quick search">
           <input
             id="palette-input"
             class="palette-input"
             type="text"
-            placeholder="Ir para aplicativo ou ação..."
+            placeholder="Jump to app or action..."
             autocomplete="off"
           />
           <div id="palette-list" class="palette-list"></div>

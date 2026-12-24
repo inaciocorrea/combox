@@ -119,6 +119,7 @@ let editingServiceId = null;
 let dndEnabled = false;
 let currentLayout = "top";
 let currentLanguage = "en";
+let activeTab = "apps";
 let splitRatio = 0.5;
 let autostartEnabled = false;
 const unreadCounts = new Map();
@@ -159,7 +160,30 @@ function applyStaticTranslations() {
   document.getElementById("btn-split-grow").title = t("splitGrowTitle");
   document.getElementById("btn-add").title = t("addTitle");
   document.getElementById("btn-reload").title = t("reloadTitle");
-  document.getElementById("btn-layout").title = t("layoutTitle");
+  document.getElementById("tab-apps").textContent = t("tabApps");
+  document.getElementById("tab-general").textContent = t("tabGeneral");
+  document.getElementById("tab-system").textContent = t("tabSystem");
+  document.getElementById("card-layout-title").textContent = t("cardLayoutTitle");
+  document.getElementById("card-layout-desc").textContent = t("cardLayoutDesc");
+  document.getElementById("btn-layout-top").textContent = t("layoutOptionTop");
+  document.getElementById("btn-layout-side").textContent = t("layoutOptionSide");
+  document.getElementById("card-language-title").textContent = t("cardLanguageTitle");
+  document.getElementById("card-language-desc").textContent = t("cardLanguageDesc");
+  document.getElementById("card-startup-title").textContent = t("cardStartupTitle");
+  document.getElementById("card-startup-desc").textContent = t("cardStartupDesc");
+  document.getElementById("card-dnd-title").textContent = t("cardDndTitle");
+  document.getElementById("card-dnd-desc").textContent = t("cardDndDesc");
+  document.getElementById("card-updates-title").textContent = t("cardUpdatesTitle");
+  document.getElementById("card-updates-desc").textContent = t("cardUpdatesDesc");
+  document.getElementById("card-shortcuts-title").textContent = t("cardShortcutsTitle");
+  document.getElementById("sc-palette").textContent = t("shortcutPalette");
+  document.getElementById("sc-split").textContent = t("shortcutSplit");
+  document.getElementById("sc-switch").textContent = t("shortcutSwitch");
+  document.getElementById("sc-reload").textContent = t("shortcutReload");
+  document.getElementById("sc-zoom").textContent = t("shortcutZoom");
+  document.getElementById("sc-close").textContent = t("shortcutClose");
+  document.getElementById("group-notifications").textContent = t("groupNotifications");
+  document.getElementById("group-privacy-perf").textContent = t("groupPrivacyPerf");
   const langBtn = document.getElementById("btn-lang");
   langBtn.textContent = window.COMBOX_I18N?.[currentLanguage]?.label || currentLanguage.toUpperCase();
   langBtn.title = t("langToggleTitle");
@@ -174,9 +198,8 @@ function applyStaticTranslations() {
   document.getElementById("btn-test-notif").textContent = t("testNotif");
   document.getElementById("btn-close-panel").textContent = t("back");
 
-  const headings = document.querySelectorAll(".section h2");
-  if (headings[0]) headings[0].textContent = t("presetsHeading");
-  if (headings[1]) headings[1].textContent = t("installedHeading");
+  document.getElementById("presets-heading").textContent = t("presetsHeading");
+  document.getElementById("installed-heading").textContent = t("installedHeading");
 
   const setLabel = (inputId, text) => {
     const input = document.getElementById(inputId);
@@ -368,8 +391,11 @@ function startEdit(service) {
   document.getElementById("input-notify-title").checked = Boolean(service.notify_on_title_change);
   document.getElementById("btn-submit").textContent = t("saveSubmit");
   document.getElementById("btn-cancel-edit").hidden = false;
+  activeTab = "apps";
+  const details = document.querySelector(".advanced");
+  if (details) details.open = true;
   hideError();
-  renderPresets();
+  renderAll();
   document.getElementById("input-name").focus();
 }
 
@@ -510,8 +536,8 @@ function renderDndButton() {
 }
 
 function renderLayoutButton() {
-  const btn = document.getElementById("btn-layout");
-  btn.textContent = currentLayout === "side" ? t("layoutSide") : t("layoutTop");
+  document.getElementById("btn-layout-top").classList.toggle("active", currentLayout !== "side");
+  document.getElementById("btn-layout-side").classList.toggle("active", currentLayout === "side");
 }
 
 function renderPanel() {
@@ -520,16 +546,32 @@ function renderPanel() {
   if (!panelOpen) return;
 
   const isEmpty = services.length === 0;
-  document.getElementById("panel-title").textContent = isEmpty
-    ? t("welcomeTitle")
-    : editingServiceId
-      ? t("editAppTitle")
-      : t("addAppTitle");
-  document.getElementById("panel-subtitle").textContent = isEmpty
-    ? t("welcomeSubtitle")
-    : editingServiceId
-      ? t("editAppSubtitle")
-      : t("addAppSubtitle");
+  document.getElementById("panel-tabs").hidden = isEmpty;
+  if (isEmpty) activeTab = "apps";
+
+  for (const name of ["apps", "general", "system"]) {
+    document.getElementById(`tab-${name}`).classList.toggle("active", activeTab === name);
+    document.getElementById(`pane-${name}`).hidden = activeTab !== name;
+  }
+
+  let title = t("addAppTitle");
+  let subtitle = t("addAppSubtitle");
+  if (isEmpty) {
+    title = t("welcomeTitle");
+    subtitle = t("welcomeSubtitle");
+  } else if (activeTab === "general") {
+    title = t("settingsGeneralTitle");
+    subtitle = t("settingsGeneralSubtitle");
+  } else if (activeTab === "system") {
+    title = t("settingsSystemTitle");
+    subtitle = t("settingsSystemSubtitle");
+  } else if (editingServiceId) {
+    title = t("editAppTitle");
+    subtitle = t("editAppSubtitle");
+  }
+
+  document.getElementById("panel-title").textContent = title;
+  document.getElementById("panel-subtitle").textContent = subtitle;
   document.getElementById("btn-close-panel").hidden = isEmpty;
 
   renderLayoutButton();
@@ -707,9 +749,10 @@ async function refreshMemoryStats() {
 async function openPanel() {
   panelOpen = true;
   hideError();
+  setStatus("");
   renderAll();
   await invoke("set_panel_mode", { expanded: true });
-  refreshMemoryStats();
+  if (activeTab === "system") refreshMemoryStats();
 }
 
 async function closePanel() {
@@ -892,9 +935,23 @@ async function init() {
     }
   });
 
-  document.getElementById("btn-layout").addEventListener("click", async () => {
-    const next = currentLayout === "side" ? "top" : "side";
-    currentLayout = await invoke("set_layout", { layout: next });
+  document.querySelectorAll(".panel-tab").forEach((tabBtn) => {
+    tabBtn.addEventListener("click", () => {
+      activeTab = tabBtn.dataset.tab || "apps";
+      hideError();
+      setStatus("");
+      renderPanel();
+      if (activeTab === "system") refreshMemoryStats();
+    });
+  });
+
+  document.getElementById("btn-layout-top").addEventListener("click", async () => {
+    currentLayout = await invoke("set_layout", { layout: "top" });
+    renderAll();
+  });
+
+  document.getElementById("btn-layout-side").addEventListener("click", async () => {
+    currentLayout = await invoke("set_layout", { layout: "side" });
     renderAll();
   });
 
