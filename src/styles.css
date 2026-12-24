@@ -512,7 +512,10 @@ h2 {
 }
 
 .layout[data-layout="side"] .split-ctrl {
-  display: none;
+  width: 36px;
+  height: 26px;
+  border-radius: 8px;
+  font-size: 14px;
 }
 
 .secondary-btn.autostart-active {
