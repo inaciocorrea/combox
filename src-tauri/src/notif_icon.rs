@@ -2,7 +2,7 @@ use crate::config::app_config_dir;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(target_os = "windows")]
@@ -21,6 +21,33 @@ fn cache_dir() -> Option<PathBuf> {
     let dir = app_config_dir().join("notif-cache");
     fs::create_dir_all(&dir).ok()?;
     Some(dir)
+}
+
+fn detect_image_ext(path: &Path) -> &'static str {
+    let Ok(bytes) = fs::read(path) else {
+        return "png";
+    };
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "jpg"
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "png"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "webp"
+    } else if bytes.starts_with(b"GIF8") {
+        "gif"
+    } else {
+        "png"
+    }
+}
+
+fn find_cached(dir: &Path, key: &str) -> Option<PathBuf> {
+    for ext in ["jpg", "png", "webp", "gif"] {
+        let candidate = dir.join(format!("{key}.{ext}"));
+        if candidate.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 fn decode_base64(input: &str) -> Option<Vec<u8>> {
@@ -67,8 +94,8 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Converts a notification icon URI (`data:` or `http(s):`) into a local file path
-/// so OS toast APIs can render the sender's avatar.
+/// Converts a notification icon URI (`data:` or `http(s):`) into a local image file
+/// with a real image extension so Windows/macOS/Linux toasts can render the avatar.
 pub fn resolve_icon_to_local_file(uri: &str) -> Option<String> {
     let trimmed = uri.trim();
     if trimmed.is_empty() {
@@ -76,6 +103,11 @@ pub fn resolve_icon_to_local_file(uri: &str) -> Option<String> {
     }
 
     let dir = cache_dir()?;
+    let key = hash_key(trimmed);
+
+    if let Some(existing) = find_cached(&dir, &key) {
+        return Some(existing.to_string_lossy().into_owned());
+    }
 
     if let Some(rest) = trimmed.strip_prefix("data:") {
         let (meta, data) = rest.split_once(',')?;
@@ -91,23 +123,17 @@ pub fn resolve_icon_to_local_file(uri: &str) -> Option<String> {
         } else {
             "png"
         };
-        let path = dir.join(format!("{}.{ext}", hash_key(trimmed)));
-        if !path.exists() {
-            let bytes = decode_base64(data)?;
-            if bytes.is_empty() {
-                return None;
-            }
-            fs::write(&path, bytes).ok()?;
+        let path = dir.join(format!("{key}.{ext}"));
+        let bytes = decode_base64(data)?;
+        if bytes.is_empty() {
+            return None;
         }
+        fs::write(&path, bytes).ok()?;
         return Some(path.to_string_lossy().into_owned());
     }
 
     if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        let path = dir.join(format!("{}.img", hash_key(trimmed)));
-        if path.metadata().map(|m| m.len() > 0).unwrap_or(false) {
-            return Some(path.to_string_lossy().into_owned());
-        }
-
+        let tmp_path = dir.join(format!("{key}.tmp"));
         let curl_bin = if cfg!(target_os = "windows") {
             "curl.exe"
         } else {
@@ -115,17 +141,22 @@ pub fn resolve_icon_to_local_file(uri: &str) -> Option<String> {
         };
         let mut cmd = Command::new(curl_bin);
         cmd.args(["-sL", "--max-time", "5", "-o"])
-            .arg(&path)
+            .arg(&tmp_path)
             .arg(trimmed);
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         let status = cmd.status().ok()?;
-        if status.success() && path.metadata().map(|m| m.len() > 0).unwrap_or(false) {
-            return Some(path.to_string_lossy().into_owned());
+        if status.success() && tmp_path.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+            let ext = detect_image_ext(&tmp_path);
+            let final_path = dir.join(format!("{key}.{ext}"));
+            let _ = fs::rename(&tmp_path, &final_path);
+            if final_path.exists() {
+                return Some(final_path.to_string_lossy().into_owned());
+            }
         }
-        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(&tmp_path);
     }
 
     None
