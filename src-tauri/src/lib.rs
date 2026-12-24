@@ -1,7 +1,5 @@
 mod config;
 mod links;
-#[cfg(target_os = "windows")]
-mod notif_icon;
 
 use config::{
     load_or_create_config, save_config, service_data_dir, unique_service_id, AppConfig,
@@ -28,73 +26,6 @@ const TOP_BAR_HEIGHT: f64 = 42.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const SIDEBAR_LABEL: &str = "sidebar";
 const TRAY_ID: &str = "main-tray";
-
-/// Converts same-origin `blob:` notification icons into `data:` URIs before the
-/// native WebView2 `NotificationReceived` event fires, so OS toasts can render avatars.
-const NOTIFICATION_ICON_BRIDGE_JS: &str = r#"
-(() => {
-  if (window.__comboxNotifWrapped || typeof window.Notification !== "function") return;
-  window.__comboxNotifWrapped = true;
-  const NativeNotification = window.Notification;
-  const iconCache = new Map();
-
-  function blobToDataUrl(url) {
-    if (iconCache.has(url)) return Promise.resolve(iconCache.get(url));
-    return fetch(url)
-      .then((res) => res.blob())
-      .then(
-        (blob) =>
-          new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const result = typeof reader.result === "string" ? reader.result : null;
-              if (result) iconCache.set(url, result);
-              resolve(result);
-            };
-            reader.onerror = () => resolve(null);
-            reader.readAsDataURL(blob);
-          })
-      )
-      .catch(() => null);
-  }
-
-  function WrappedNotification(title, options) {
-    const opts = options ? { ...options } : undefined;
-    if (opts && typeof opts.icon === "string" && opts.icon.startsWith("blob:")) {
-      const cached = iconCache.get(opts.icon);
-      if (cached) {
-        opts.icon = cached;
-        return new NativeNotification(title, opts);
-      }
-      const proxy = {
-        close() {},
-        onclick: null,
-        onerror: null,
-        onshow: null,
-        onclose: null,
-      };
-      blobToDataUrl(opts.icon).then((dataUrl) => {
-        if (dataUrl) opts.icon = dataUrl;
-        const real = new NativeNotification(title, opts);
-        real.onclick = proxy.onclick;
-        real.onerror = proxy.onerror;
-        real.onshow = proxy.onshow;
-        real.onclose = proxy.onclose;
-        proxy.close = () => real.close();
-      });
-      return proxy;
-    }
-    return new NativeNotification(title, opts);
-  }
-
-  Object.defineProperty(WrappedNotification, "permission", {
-    get: () => NativeNotification.permission,
-  });
-  WrappedNotification.requestPermission = NativeNotification.requestPermission.bind(NativeNotification);
-  WrappedNotification.prototype = NativeNotification.prototype;
-  window.Notification = WrappedNotification;
-})();
-"#;
 
 struct AppState {
     config: Mutex<AppConfig>,
@@ -1271,71 +1202,45 @@ fn setup_webview_hooks(
                     let Some(args) = args else {
                         return Ok(());
                     };
-                    let Ok(notification) = args.Notification() else {
+
+                    // Suppress completely when global DND or per-service mute is enabled.
+                    if is_notifications_suppressed(&app, &service_id) {
+                        if let Ok(notification) = args.Notification() {
+                            let _ = notification.ReportShown();
+                        }
+                        let _ = args.SetHandled(true);
                         return Ok(());
-                    };
+                    }
 
-                    if !is_notifications_suppressed(&app, &service_id) {
-                        let hide_preview = should_hide_message_preview(&app, &service_id);
-
+                    // Only replace the native web notification when hiding message preview.
+                    if should_hide_message_preview(&app, &service_id) {
+                        let Ok(notification) = args.Notification() else {
+                            return Ok(());
+                        };
                         let mut raw_title = PWSTR::null();
                         let title = if notification.Title(&mut raw_title).is_ok() {
                             take_pwstr(raw_title)
                         } else {
                             String::new()
                         };
-
-                        let body = if hide_preview {
-                            "Nova mensagem".to_string()
-                        } else {
-                            let mut raw_body = PWSTR::null();
-                            if notification.Body(&mut raw_body).is_ok() {
-                                take_pwstr(raw_body)
-                            } else {
-                                String::new()
-                            }
-                        };
-
-                        let mut raw_icon = PWSTR::null();
-                        let icon_uri = if notification.IconUri(&mut raw_icon).is_ok() {
-                            let uri = take_pwstr(raw_icon);
-                            let trimmed = uri.trim();
-                            if !trimmed.is_empty() {
-                                Some(trimmed.to_string())
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        };
-
                         let display_title = if title.trim().is_empty() {
                             service_name.clone()
                         } else {
                             title
                         };
-
-                        let app_bg = app.clone();
-                        let svc_id_bg = service_id.clone();
-                        std::thread::spawn(move || {
-                            let local_icon = icon_uri
-                                .as_deref()
-                                .and_then(notif_icon::resolve_icon_to_local_file);
-
-                            if let Err(e) = send_service_notification(
-                                &app_bg,
-                                &svc_id_bg,
-                                display_title,
-                                body,
-                                local_icon,
-                            ) {
-                                eprintln!("[combox] erro ao encaminhar notificação: {e}");
-                            }
-                        });
+                        let _ = send_service_notification(
+                            &app,
+                            &service_id,
+                            display_title,
+                            "New message".to_string(),
+                            None,
+                        );
+                        let _ = notification.ReportShown();
+                        let _ = args.SetHandled(true);
                     }
 
-                    let _ = notification.ReportShown();
-                    let _ = args.SetHandled(true);
+                    // Otherwise leave `handled = false` so WebView2 renders the app's own
+                    // rich notification (with avatar, full message text, and click handling).
                     Ok(())
                 },
             ));
@@ -1491,7 +1396,6 @@ fn create_service_webview(
     let svc_id_for_nav = service.id.clone();
 
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
-        .initialization_script(NOTIFICATION_ICON_BRIDGE_JS)
         .on_navigation(move |url| {
             let scheme = url.scheme();
             if scheme == "about" || scheme == "blob" || scheme == "data" {
