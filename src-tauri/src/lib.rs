@@ -1,5 +1,7 @@
 mod config;
 mod links;
+#[cfg(target_os = "windows")]
+mod notif_icon;
 
 use config::{
     load_or_create_config, save_config, service_data_dir, unique_service_id, AppConfig,
@@ -26,6 +28,69 @@ const TOP_BAR_HEIGHT: f64 = 42.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const SIDEBAR_LABEL: &str = "sidebar";
 const TRAY_ID: &str = "main-tray";
+
+#[cfg(target_os = "windows")]
+const WEBVIEW2_NOTIF_BRIDGE_JS: &str = r#"
+(() => {
+  if (window.__comboxWebMsgNotif) return;
+  window.__comboxWebMsgNotif = true;
+
+  function postNotif(title, options) {
+    try {
+      if (!window.chrome || !window.chrome.webview || !window.chrome.webview.postMessage) return;
+      const body = (options && options.body) ? String(options.body) : "";
+      const icon = (options && options.icon) ? String(options.icon) : "";
+      const send = (resolvedIcon) => {
+        window.chrome.webview.postMessage(JSON.stringify({
+          type: "combox-notification",
+          title: String(title || ""),
+          body,
+          icon: resolvedIcon || "",
+        }));
+      };
+      if (icon && icon.startsWith("blob:")) {
+        fetch(icon)
+          .then((r) => r.blob())
+          .then((blob) => {
+            const reader = new FileReader();
+            reader.onloadend = () => send(typeof reader.result === "string" ? reader.result : "");
+            reader.onerror = () => send("");
+            reader.readAsDataURL(blob);
+          })
+          .catch(() => send(""));
+      } else {
+        send(icon);
+      }
+    } catch (_) {}
+  }
+
+  if (typeof window.Notification === "function") {
+    const NativeNotification = window.Notification;
+    function ComboxNotification(title, options) {
+      postNotif(title, options);
+      try {
+        return new NativeNotification(title, options);
+      } catch (_) {
+        return { close() {}, onclick: null, onerror: null, onshow: null, onclose: null };
+      }
+    }
+    Object.defineProperty(ComboxNotification, "permission", {
+      get: () => NativeNotification.permission,
+    });
+    ComboxNotification.requestPermission = NativeNotification.requestPermission.bind(NativeNotification);
+    ComboxNotification.prototype = NativeNotification.prototype;
+    window.Notification = ComboxNotification;
+  }
+
+  if (typeof ServiceWorkerRegistration === "function" && ServiceWorkerRegistration.prototype.showNotification) {
+    const origShow = ServiceWorkerRegistration.prototype.showNotification;
+    ServiceWorkerRegistration.prototype.showNotification = function (title, options) {
+      postNotif(title, options);
+      return origShow.call(this, title, options);
+    };
+  }
+})();
+"#;
 
 struct AppState {
     config: Mutex<AppConfig>,
@@ -1161,11 +1226,11 @@ fn setup_webview_hooks(
     use webview2_com::{
         take_pwstr,
         Microsoft::Web::WebView2::Win32::{
-            ICoreWebView2_24, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+            ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
             COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         },
-        AcceleratorKeyPressedEventHandler, NotificationReceivedEventHandler,
-        PermissionRequestedEventHandler,
+        AcceleratorKeyPressedEventHandler, PermissionRequestedEventHandler,
+        WebMessageReceivedEventHandler,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
     use windows_core::{Interface, PWSTR};
@@ -1188,7 +1253,6 @@ fn setup_webview_hooks(
                     if args.PermissionKind(&mut kind).is_ok()
                         && kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
                     {
-                        eprintln!("[combox] PermissionRequested(NOTIFICATIONS) -> ALLOW");
                         let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
                     }
                 }
@@ -1197,84 +1261,80 @@ fn setup_webview_hooks(
         let mut permission_token = 0i64;
         let _ = core.add_PermissionRequested(&permission_handler, &mut permission_token);
 
-        if let Ok(core_24) = core.cast::<ICoreWebView2_24>() {
-            let notif_handler = NotificationReceivedEventHandler::create(Box::new(
-                move |_sender, args| {
-                    let Some(args) = args else {
-                        return Ok(());
-                    };
+        let web_msg_handler = WebMessageReceivedEventHandler::create(Box::new(
+            move |_sender, args| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                let mut raw = PWSTR::null();
+                if args.TryGetWebMessageAsString(&mut raw).is_err() {
+                    return Ok(());
+                }
+                let text = take_pwstr(raw);
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    return Ok(());
+                };
+                if value.get("type").and_then(|v| v.as_str()) != Some("combox-notification") {
+                    return Ok(());
+                }
+                if is_notifications_suppressed(&app, &service_id) {
+                    return Ok(());
+                }
 
-                    if let Ok(notification) = args.Notification() {
-                        let mut raw_title = PWSTR::null();
-                        let title_len = if notification.Title(&mut raw_title).is_ok() {
-                            take_pwstr(raw_title).len()
-                        } else {
-                            0
-                        };
-                        let mut raw_body = PWSTR::null();
-                        let body_len = if notification.Body(&mut raw_body).is_ok() {
-                            take_pwstr(raw_body).len()
-                        } else {
-                            0
-                        };
-                        let mut raw_icon = PWSTR::null();
-                        let icon_scheme = if notification.IconUri(&mut raw_icon).is_ok() {
-                            let uri = take_pwstr(raw_icon);
-                            uri.split(':').next().unwrap_or("none").to_string()
-                        } else {
-                            "err".to_string()
-                        };
-                        eprintln!(
-                            "[combox] NotificationReceived({service_id}): title_len={title_len}, body_len={body_len}, icon_scheme={icon_scheme}"
-                        );
-                    } else {
-                        eprintln!("[combox] NotificationReceived({service_id}): args.Notification() err");
+                let raw_title = value
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let display_title = if raw_title.is_empty() {
+                    service_name.clone()
+                } else {
+                    raw_title
+                };
+
+                let hide_preview = should_hide_message_preview(&app, &service_id);
+                let body = if hide_preview {
+                    "New message".to_string()
+                } else {
+                    value
+                        .get("body")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let icon_uri = if hide_preview {
+                    None
+                } else {
+                    value
+                        .get("icon")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                };
+
+                let app_bg = app.clone();
+                let svc_id_bg = service_id.clone();
+                std::thread::spawn(move || {
+                    let local_icon = icon_uri
+                        .as_deref()
+                        .and_then(notif_icon::resolve_icon_to_local_file);
+                    if let Err(e) = send_service_notification(
+                        &app_bg,
+                        &svc_id_bg,
+                        display_title,
+                        body,
+                        local_icon,
+                    ) {
+                        eprintln!("[combox] notification error: {e}");
                     }
+                });
 
-                    // Suppress completely when global DND or per-service mute is enabled.
-                    if is_notifications_suppressed(&app, &service_id) {
-                        if let Ok(notification) = args.Notification() {
-                            let _ = notification.ReportShown();
-                        }
-                        let _ = args.SetHandled(true);
-                        return Ok(());
-                    }
-
-                    // Only replace the native web notification when hiding message preview.
-                    if should_hide_message_preview(&app, &service_id) {
-                        let Ok(notification) = args.Notification() else {
-                            return Ok(());
-                        };
-                        let mut raw_title = PWSTR::null();
-                        let title = if notification.Title(&mut raw_title).is_ok() {
-                            take_pwstr(raw_title)
-                        } else {
-                            String::new()
-                        };
-                        let display_title = if title.trim().is_empty() {
-                            service_name.clone()
-                        } else {
-                            title
-                        };
-                        let _ = send_service_notification(
-                            &app,
-                            &service_id,
-                            display_title,
-                            "New message".to_string(),
-                            None,
-                        );
-                        let _ = notification.ReportShown();
-                        let _ = args.SetHandled(true);
-                    }
-
-                    // Otherwise leave `handled = false` so WebView2 renders the app's own
-                    // rich notification (with avatar, full message text, and click handling).
-                    Ok(())
-                },
-            ));
-            let mut notif_token = 0i64;
-            let _ = core_24.add_NotificationReceived(&notif_handler, &mut notif_token);
-        }
+                Ok(())
+            },
+        ));
+        let mut msg_token = 0i64;
+        let _ = core.add_WebMessageReceived(&web_msg_handler, &mut msg_token);
 
         // Intercept Ctrl+K, Ctrl+R, and Ctrl+1..9 while a child WebView has focus.
         let key_handler = AcceleratorKeyPressedEventHandler::create(Box::new(
@@ -1441,6 +1501,11 @@ fn create_service_webview(
         .on_document_title_changed(move |_webview, title| {
             handle_title_change(&app_for_title, &svc_id, &svc_name, &title);
         });
+
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.initialization_script(WEBVIEW2_NOTIF_BRIDGE_JS);
+    }
 
     // Isolate cookies/storage only for multi-account or explicitly isolated services.
     if service.isolated_session {
