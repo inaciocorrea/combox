@@ -1315,10 +1315,19 @@ fn setup_webview_hooks(
 
                 let app_bg = app.clone();
                 let svc_id_bg = service_id.clone();
+                let icon_scheme = icon_uri
+                    .as_deref()
+                    .and_then(|u| u.split(':').next())
+                    .unwrap_or("none")
+                    .to_string();
                 std::thread::spawn(move || {
                     let local_icon = icon_uri
                         .as_deref()
                         .and_then(notif_icon::resolve_icon_to_local_file);
+                    eprintln!(
+                        "[combox] notif({svc_id_bg}): icon_scheme={icon_scheme}, cached={}",
+                        local_icon.is_some()
+                    );
                     if let Err(e) = send_service_notification(
                         &app_bg,
                         &svc_id_bg,
