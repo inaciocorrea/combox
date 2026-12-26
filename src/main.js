@@ -396,6 +396,24 @@ function renderInstalledList() {
     const actions = document.createElement("div");
     actions.className = "installed-actions";
 
+    const notifBtn = document.createElement("button");
+    notifBtn.type = "button";
+    notifBtn.className = "mini-btn" + (service.muted ? " toggle-off" : "");
+    notifBtn.title = service.muted ? t("notifOffTitle") : t("notifOnTitle");
+    notifBtn.textContent = service.muted ? "🔕" : "🔔";
+    notifBtn.addEventListener("click", async () => {
+      await invoke("toggle_mute_service", { serviceId: service.id });
+    });
+
+    const audioBtn = document.createElement("button");
+    audioBtn.type = "button";
+    audioBtn.className = "mini-btn" + (service.audio_muted ? " toggle-off" : "");
+    audioBtn.title = service.audio_muted ? t("audioOffTitle") : t("audioOnTitle");
+    audioBtn.textContent = service.audio_muted ? "🔇" : "🔊";
+    audioBtn.addEventListener("click", async () => {
+      await invoke("toggle_audio_mute_service", { serviceId: service.id });
+    });
+
     const isHibernated = hibernatedIds.has(service.id);
     const hibBtn = document.createElement("button");
     hibBtn.type = "button";
@@ -459,6 +477,8 @@ function renderInstalledList() {
       renderAll();
     });
 
+    actions.appendChild(notifBtn);
+    actions.appendChild(audioBtn);
     actions.appendChild(hibBtn);
     actions.appendChild(upBtn);
     actions.appendChild(downBtn);

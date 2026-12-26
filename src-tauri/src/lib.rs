@@ -458,6 +458,32 @@ fn toggle_service_mute(app: &AppHandle, service_id: &str) -> Result<bool, String
     Ok(muted)
 }
 
+fn toggle_service_audio_mute(app: &AppHandle, service_id: &str) -> Result<bool, String> {
+    let audio_muted = {
+        let state = app.state::<AppState>();
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let svc = cfg
+            .services
+            .iter_mut()
+            .find(|s| s.id == service_id)
+            .ok_or_else(|| format!("Service '{service_id}' not found"))?;
+        svc.audio_muted = !svc.audio_muted;
+        let new_state = svc.audio_muted;
+        save_config(&cfg)?;
+        new_state
+    };
+
+    #[cfg(target_os = "windows")]
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        if let Some(wv) = window.get_webview(&service_label(service_id)) {
+            apply_webview_audio_mute(&wv, audio_muted);
+        }
+    }
+
+    emit_services_updated(app);
+    Ok(audio_muted)
+}
+
 fn open_deep_link(app: &AppHandle, raw_url: &str, only_if_other_than: Option<&str>) -> bool {
     let Some((kind, target_url)) = links::resolve_deep_link(raw_url) else {
         return false;
@@ -1299,6 +1325,8 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
         }
     } else if let Some(svc_id) = id.strip_prefix("ctx-mute:") {
         let _ = toggle_service_mute(app, svc_id);
+    } else if let Some(svc_id) = id.strip_prefix("ctx-audio:") {
+        let _ = toggle_service_audio_mute(app, svc_id);
     } else if let Some(svc_id) = id.strip_prefix("ctx-hibernate:") {
         let _ = perform_hibernate(app, svc_id);
     } else if let Some(svc_id) = id.strip_prefix("ctx-wake:") {
@@ -1788,6 +1816,11 @@ fn set_dnd(app: AppHandle, enabled: bool) -> Result<bool, String> {
 #[tauri::command]
 fn toggle_mute_service(app: AppHandle, service_id: String) -> Result<bool, String> {
     toggle_service_mute(&app, &service_id)
+}
+
+#[tauri::command]
+fn toggle_audio_mute_service(app: AppHandle, service_id: String) -> Result<bool, String> {
+    toggle_service_audio_mute(&app, &service_id)
 }
 
 #[tauri::command]
@@ -2325,13 +2358,38 @@ fn show_service_menu(
     )
     .map_err(|e| e.to_string())?;
 
+    let is_audio_muted = state
+        .config
+        .lock()
+        .ok()
+        .and_then(|cfg| {
+            cfg.services
+                .iter()
+                .find(|s| s.id == service_id)
+                .map(|s| s.audio_muted)
+        })
+        .unwrap_or(false);
+
+    let audio_item = MenuItem::with_id(
+        &app,
+        format!("ctx-audio:{service_id}"),
+        if is_audio_muted {
+            "Unmute audio"
+        } else {
+            "Mute audio"
+        },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
     let mute_item = MenuItem::with_id(
         &app,
         format!("ctx-mute:{service_id}"),
         if is_muted {
-            "Reativar notificações"
+            "Enable notifications"
         } else {
-            "Silenciar notificações"
+            "Mute notifications"
         },
         true,
         None::<&str>,
@@ -2396,7 +2454,14 @@ fn show_service_menu(
 
     let menu = Menu::with_items(
         &app,
-        &[&reload_item, &mute_item, &toggle_item, &split_item, &remove_item],
+        &[
+            &reload_item,
+            &mute_item,
+            &audio_item,
+            &toggle_item,
+            &split_item,
+            &remove_item,
+        ],
     )
     .map_err(|e| e.to_string())?;
     window.popup_menu(&menu).map_err(|e| e.to_string())
@@ -2463,6 +2528,7 @@ pub fn run() {
             set_layout,
             set_dnd,
             toggle_mute_service,
+            toggle_audio_mute_service,
             get_split_state,
             get_split_ratio,
             set_split_ratio,

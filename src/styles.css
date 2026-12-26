@@ -844,6 +844,10 @@ h2 {
   cursor: default;
 }
 
+.mini-btn.toggle-off {
+  opacity: 0.45;
+}
+
 .installed-list {
   display: flex;
   flex-direction: column;
