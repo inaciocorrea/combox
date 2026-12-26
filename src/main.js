@@ -34,15 +34,92 @@ const SERVICE_ICONS = {
     <path d="M5 4h11a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H9l-4 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z" fill="#00AC47"/>
     <path d="M7.5 9.5h9M7.5 12.5h6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
   </svg>`,
+  messenger: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M12 2.5C6.75 2.5 2.5 6.4 2.5 11.2c0 2.74 1.38 5.18 3.53 6.78V21.5l3.22-1.77c.88.24 1.8.37 2.75.37 5.25 0 9.5-3.9 9.5-8.9S17.25 2.5 12 2.5Z" fill="#0084FF"/>
+    <path d="m7 14 4.2-4.5 2.2 2.3L17 9l-4.2 4.5-2.2-2.3L7 14Z" fill="#fff"/>
+  </svg>`,
+  instagram: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3" y="3" width="18" height="18" rx="5" fill="#E1306C"/>
+    <circle cx="12" cy="12" r="4" stroke="#fff" stroke-width="1.9"/>
+    <circle cx="17.2" cy="6.8" r="1.2" fill="#fff"/>
+  </svg>`,
+  "google-messages": `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h10a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 17 17H9l-4.5 4V5.5Z" fill="#1A73E8"/>
+    <path d="M8 8.5h8M8 12h5.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>`,
+  linkedin: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="2.5" width="19" height="19" rx="4" fill="#0A66C2"/>
+    <circle cx="7.6" cy="7.8" r="1.35" fill="#fff"/>
+    <path d="M6.5 10.5h2.2V17H6.5v-6.5Zm4.1 0h2.1v1c.4-.7 1.2-1.2 2.2-1.2 1.8 0 2.9 1.1 2.9 3.1V17h-2.2v-3.2c0-1-.4-1.6-1.3-1.6s-1.5.6-1.5 1.6V17h-2.2v-6.5Z" fill="#fff"/>
+  </svg>`,
+  "x-dm": `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="2.5" width="19" height="19" rx="4.5" fill="#27272A"/>
+    <path d="M7.2 6.8h2.6l2.5 3.6 3-3.6h1.6l-3.9 4.7 4.2 5.7h-2.6l-2.7-3.8-3.3 3.8H7l4.2-4.9-4-5.5Z" fill="#fff"/>
+  </svg>`,
+  element: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="9.5" fill="#0DBD8B"/>
+    <path d="M9.5 7.5a3 3 0 0 1 3-3M16.5 9.5a3 3 0 0 1 3 3M14.5 16.5a3 3 0 0 1-3 3M7.5 14.5a3 3 0 0 1-3-3" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+  </svg>`,
+  gmail: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="#EA4335"/>
+    <path d="M4.5 7.5 12 13l7.5-5.5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+  outlook: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3" y="4.5" width="18" height="15" rx="3" fill="#0F6CBD"/>
+    <path d="M5 8l7 5 7-5" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+  "proton-mail": `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="#6D4AFF"/>
+    <path d="m4.5 8 7.5 5.5L19.5 8" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+  "google-calendar": `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3" y="3.5" width="18" height="17.5" rx="3" fill="#1A73E8"/>
+    <rect x="3" y="3.5" width="18" height="5" rx="2" fill="#4285F4"/>
+    <text x="12" y="17" text-anchor="middle" fill="#fff" font-size="9" font-weight="700" font-family="system-ui, sans-serif">31</text>
+  </svg>`,
+  "google-meet": `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="5.5" width="13.5" height="13" rx="2.5" fill="#00AC47"/>
+    <path d="m16 10.5 5-3.2v9.4l-5-3.2v-3Z" fill="#00832D"/>
+  </svg>`,
+  notion: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3" y="3" width="18" height="18" rx="3.5" fill="#2F3437"/>
+    <path d="M8 17V7h2.1l4.1 6.5V7H16v10h-2l-4.2-6.6V17H8Z" fill="#fff"/>
+  </svg>`,
+  trello: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="2.5" width="19" height="19" rx="3.5" fill="#0079BF"/>
+    <rect x="6" y="6" width="4.8" height="11" rx="1.2" fill="#fff"/>
+    <rect x="13.2" y="6" width="4.8" height="6.8" rx="1.2" fill="#fff"/>
+  </svg>`,
+  chatgpt: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="9.5" fill="#10A37F"/>
+    <path d="M12 6.8c1.4 0 2.6.8 3.2 2a3.3 3.3 0 0 1 2.2 4.3 3.3 3.3 0 0 1-2.5 4.2 3.4 3.4 0 0 1-5.8 0 3.3 3.3 0 0 1-2.5-4.2 3.3 3.3 0 0 1 2.2-4.3 3.4 3.4 0 0 1 3.2-2Z" stroke="#fff" stroke-width="1.6"/>
+  </svg>`,
+  claude: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#D97757"/>
+    <path d="M12 6.5v11M6.5 12h11M8.2 8.2l7.6 7.6M15.8 8.2l-7.6 7.6" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>`,
+  gemini: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#4285F4"/>
+    <path d="M12 5.2c.6 4.1 2.7 6.2 6.8 6.8-4.1.6-6.2 2.7-6.8 6.8-.6-4.1-2.7-6.2-6.8-6.8 4.1-.6 6.2-2.7 6.8-6.8Z" fill="#fff"/>
+  </svg>`,
   custom: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <circle cx="12" cy="12" r="9" stroke="#8b92a1" stroke-width="1.8"/>
     <path d="M3.5 12h17M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" stroke="#8b92a1" stroke-width="1.5"/>
   </svg>`,
 };
 
+const PRESET_CATEGORIES = [
+  { key: "all", labelKey: "presetCatAll" },
+  { key: "messaging", labelKey: "presetCatMessaging" },
+  { key: "email", labelKey: "presetCatEmail" },
+  { key: "work", labelKey: "presetCatWork" },
+  { key: "ai", labelKey: "presetCatAi" },
+];
+
 const PRESETS = [
   {
     key: "whatsapp",
+    category: "messaging",
     icon: "whatsapp",
     name: "WhatsApp",
     short_label: "WA",
@@ -52,6 +129,7 @@ const PRESETS = [
   },
   {
     key: "telegram",
+    category: "messaging",
     icon: "telegram",
     name: "Telegram",
     short_label: "TG",
@@ -61,6 +139,7 @@ const PRESETS = [
   },
   {
     key: "slack",
+    category: "messaging",
     icon: "slack",
     name: "Slack",
     short_label: "SL",
@@ -70,6 +149,7 @@ const PRESETS = [
   },
   {
     key: "discord",
+    category: "messaging",
     icon: "discord",
     name: "Discord",
     short_label: "DC",
@@ -79,6 +159,7 @@ const PRESETS = [
   },
   {
     key: "teams",
+    category: "messaging",
     icon: "teams",
     name: "Teams",
     short_label: "TM",
@@ -88,6 +169,7 @@ const PRESETS = [
   },
   {
     key: "google-chat",
+    category: "messaging",
     icon: "google-chat",
     name: "Google Chat",
     short_label: "GC",
@@ -96,14 +178,175 @@ const PRESETS = [
     user_agent: null,
   },
   {
+    key: "messenger",
+    category: "messaging",
+    icon: "messenger",
+    name: "Messenger",
+    short_label: "MS",
+    url: "https://www.messenger.com",
+    allowed_hosts: ["www.messenger.com", "messenger.com", "www.facebook.com"],
+    user_agent: null,
+  },
+  {
+    key: "instagram",
+    category: "messaging",
+    icon: "instagram",
+    name: "Instagram DMs",
+    short_label: "IG",
+    url: "https://www.instagram.com/direct/inbox/",
+    allowed_hosts: ["www.instagram.com", "instagram.com"],
+    user_agent: null,
+  },
+  {
+    key: "google-messages",
+    category: "messaging",
+    icon: "google-messages",
+    name: "Google Messages",
+    short_label: "GM",
+    url: "https://messages.google.com/web",
+    allowed_hosts: ["messages.google.com", "accounts.google.com"],
+    user_agent: null,
+  },
+  {
+    key: "linkedin",
+    category: "messaging",
+    icon: "linkedin",
+    name: "LinkedIn",
+    short_label: "IN",
+    url: "https://www.linkedin.com/messaging/",
+    allowed_hosts: ["www.linkedin.com", "linkedin.com"],
+    user_agent: null,
+  },
+  {
+    key: "x-dm",
+    category: "messaging",
+    icon: "x-dm",
+    name: "X DMs",
+    short_label: "X",
+    url: "https://x.com/messages",
+    allowed_hosts: ["x.com", "twitter.com"],
+    user_agent: null,
+  },
+  {
+    key: "element",
+    category: "messaging",
+    icon: "element",
+    name: "Element",
+    short_label: "EL",
+    url: "https://app.element.io",
+    allowed_hosts: ["app.element.io", "element.io"],
+    user_agent: null,
+  },
+  {
+    key: "gmail",
+    category: "email",
+    icon: "gmail",
+    name: "Gmail",
+    short_label: "ML",
+    url: "https://mail.google.com",
+    allowed_hosts: ["mail.google.com", "accounts.google.com"],
+    user_agent: null,
+  },
+  {
+    key: "outlook",
+    category: "email",
+    icon: "outlook",
+    name: "Outlook",
+    short_label: "OL",
+    url: "https://outlook.live.com/mail/",
+    allowed_hosts: ["outlook.live.com", "outlook.office.com", "login.microsoftonline.com"],
+    user_agent: null,
+  },
+  {
+    key: "proton-mail",
+    category: "email",
+    icon: "proton-mail",
+    name: "Proton Mail",
+    short_label: "PM",
+    url: "https://mail.proton.me",
+    allowed_hosts: ["mail.proton.me", "account.proton.me"],
+    user_agent: null,
+  },
+  {
+    key: "google-calendar",
+    category: "email",
+    icon: "google-calendar",
+    name: "Google Calendar",
+    short_label: "CA",
+    url: "https://calendar.google.com",
+    allowed_hosts: ["calendar.google.com", "accounts.google.com"],
+    user_agent: null,
+  },
+  {
+    key: "google-meet",
+    category: "work",
+    icon: "google-meet",
+    name: "Google Meet",
+    short_label: "MT",
+    url: "https://meet.google.com",
+    allowed_hosts: ["meet.google.com", "accounts.google.com"],
+    user_agent: null,
+  },
+  {
+    key: "notion",
+    category: "work",
+    icon: "notion",
+    name: "Notion",
+    short_label: "NO",
+    url: "https://www.notion.so",
+    allowed_hosts: ["www.notion.so", "notion.so"],
+    user_agent: null,
+  },
+  {
+    key: "trello",
+    category: "work",
+    icon: "trello",
+    name: "Trello",
+    short_label: "TR",
+    url: "https://trello.com",
+    allowed_hosts: ["trello.com", "id.atlassian.com"],
+    user_agent: null,
+  },
+  {
+    key: "chatgpt",
+    category: "ai",
+    icon: "chatgpt",
+    name: "ChatGPT",
+    short_label: "GP",
+    url: "https://chatgpt.com",
+    allowed_hosts: ["chatgpt.com", "auth.openai.com"],
+    user_agent: null,
+  },
+  {
+    key: "claude",
+    category: "ai",
+    icon: "claude",
+    name: "Claude",
+    short_label: "CL",
+    url: "https://claude.ai",
+    allowed_hosts: ["claude.ai"],
+    user_agent: null,
+  },
+  {
+    key: "gemini",
+    category: "ai",
+    icon: "gemini",
+    name: "Gemini",
+    short_label: "GM",
+    url: "https://gemini.google.com",
+    allowed_hosts: ["gemini.google.com", "accounts.google.com"],
+    user_agent: null,
+  },
+  {
     key: "custom",
+    category: "all",
     icon: "custom",
     name: "",
     short_label: "",
     url: "",
     allowed_hosts: null,
     user_agent: null,
-    label: "Personalizado",
+    label: "Custom",
   },
 ];
 
@@ -115,6 +358,7 @@ let paletteOpen = false;
 let paletteIndex = 0;
 let paletteItems = [];
 let selectedPresetKey = null;
+let presetCategory = "all";
 let editingServiceId = null;
 let dndEnabled = false;
 let currentLayout = "top";
@@ -252,6 +496,22 @@ function inferIconKey(url) {
   if (lower.includes("discord.com") || lower.includes("discordapp.com")) return "discord";
   if (lower.includes("teams.microsoft.com")) return "teams";
   if (lower.includes("chat.google.com") || lower.includes("mail.google.com/chat")) return "google-chat";
+  if (lower.includes("messenger.com")) return "messenger";
+  if (lower.includes("instagram.com")) return "instagram";
+  if (lower.includes("messages.google.com")) return "google-messages";
+  if (lower.includes("linkedin.com")) return "linkedin";
+  if (lower.includes("x.com") || lower.includes("twitter.com")) return "x-dm";
+  if (lower.includes("element.io")) return "element";
+  if (lower.includes("mail.google.com")) return "gmail";
+  if (lower.includes("outlook.live.com") || lower.includes("outlook.office.com")) return "outlook";
+  if (lower.includes("proton.me")) return "proton-mail";
+  if (lower.includes("calendar.google.com")) return "google-calendar";
+  if (lower.includes("meet.google.com")) return "google-meet";
+  if (lower.includes("notion.so")) return "notion";
+  if (lower.includes("trello.com")) return "trello";
+  if (lower.includes("chatgpt.com")) return "chatgpt";
+  if (lower.includes("claude.ai")) return "claude";
+  if (lower.includes("gemini.google.com")) return "gemini";
   return null;
 }
 
@@ -340,10 +600,30 @@ function renderSidebar() {
 }
 
 function renderPresets() {
+  const filters = document.getElementById("preset-filters");
+  if (filters) {
+    filters.innerHTML = "";
+    for (const cat of PRESET_CATEGORIES) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "filter-chip" + (cat.key === presetCategory ? " active" : "");
+      chip.textContent = t(cat.labelKey);
+      chip.addEventListener("click", () => {
+        presetCategory = cat.key;
+        renderPresets();
+      });
+      filters.appendChild(chip);
+    }
+  }
+
   const container = document.getElementById("presets");
   container.innerHTML = "";
 
-  for (const preset of PRESETS) {
+  const visible = PRESETS.filter(
+    (p) => presetCategory === "all" || p.key === "custom" || p.category === presetCategory
+  );
+
+  for (const preset of visible) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "preset-btn" + (preset.key === selectedPresetKey ? " selected" : "");
