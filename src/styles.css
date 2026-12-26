@@ -464,6 +464,51 @@ body {
   gap: 12px;
 }
 
+.calendar-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+
+.calendar-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inline-input {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+  flex: 1;
+}
+
+.inline-input:focus {
+  border-color: var(--accent);
+}
+
+.calendar-guide summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--accent);
+  user-select: none;
+}
+
+.calendar-guide ul {
+  margin-top: 8px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
 .shortcuts-grid {
   display: grid;
   grid-template-columns: 1fr auto;

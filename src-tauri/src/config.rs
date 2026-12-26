@@ -65,6 +65,10 @@ pub struct AppConfig {
     pub language: String,
     #[serde(default = "default_split_ratio")]
     pub split_ratio: f64,
+    #[serde(default)]
+    pub calendar_ics_url: Option<String>,
+    #[serde(default)]
+    pub calendar_auto_dnd: bool,
     pub services: Vec<ServiceConfig>,
 }
 
@@ -75,6 +79,8 @@ impl Default for AppConfig {
             layout: default_layout(),
             language: default_language(),
             split_ratio: default_split_ratio(),
+            calendar_ics_url: None,
+            calendar_auto_dnd: false,
             services: Vec::new(),
         }
     }

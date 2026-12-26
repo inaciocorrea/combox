@@ -193,6 +193,36 @@
                 <button id="btn-test-notif" class="secondary-btn" type="button">Test notification</button>
               </div>
             </div>
+
+            <div class="settings-card calendar-card">
+              <div class="settings-info">
+                <h3 id="card-calendar-title">Auto-DND from calendar (.ics)</h3>
+                <p id="card-calendar-desc">Automatically turn Do Not Disturb on during meetings and off when they end.</p>
+              </div>
+              <div class="calendar-controls">
+                <label class="checkbox-field">
+                  <input id="input-calendar-auto-dnd" type="checkbox" />
+                  <span id="calendar-enable-label">Enable auto-DND during meetings</span>
+                </label>
+                <div class="form-row">
+                  <input
+                    id="input-calendar-url"
+                    class="inline-input grow"
+                    type="text"
+                    placeholder="https://calendar.google.com/calendar/ical/.../basic.ics"
+                  />
+                  <button id="btn-save-calendar" class="primary-btn" type="button">Save</button>
+                </div>
+                <details class="calendar-guide">
+                  <summary id="calendar-howto">How to get your private .ics URL</summary>
+                  <ul>
+                    <li id="calendar-step-google"></li>
+                    <li id="calendar-step-outlook"></li>
+                    <li id="calendar-step-other"></li>
+                  </ul>
+                </details>
+              </div>
+            </div>
           </div>
 
           <!-- Tab: System -->

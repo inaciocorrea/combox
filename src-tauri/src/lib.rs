@@ -1,3 +1,4 @@
+mod calendar;
 mod config;
 mod links;
 #[cfg(target_os = "windows")]
@@ -100,6 +101,7 @@ struct AppState {
     unread_counts: Mutex<HashMap<String, u32>>,
     hibernated: Mutex<HashSet<String>>,
     last_active: Mutex<HashMap<String, Instant>>,
+    dnd_set_by_calendar: Mutex<bool>,
     notification_targets: Mutex<HashMap<i32, String>>,
     #[cfg(not(target_os = "windows"))]
     next_notification_id: Mutex<i32>,
@@ -1094,6 +1096,85 @@ fn perform_switch(app: &AppHandle, service_id: &str) -> Result<(), String> {
 
     apply_visibility(app);
     Ok(())
+}
+
+fn spawn_calendar_dnd_loop(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        let (enabled, url) = {
+            let state = app.state::<AppState>();
+            let cfg = state.config.lock().ok();
+            match cfg {
+                Some(c) => (c.calendar_auto_dnd, c.calendar_ics_url.clone()),
+                None => (false, None),
+            }
+        };
+
+        if enabled {
+            if let Some(ics_url) = url.filter(|u| !u.trim().is_empty()) {
+                if let Ok(in_meeting) = calendar::fetch_is_in_meeting(&ics_url) {
+                    let (current_dnd, set_by_cal) = {
+                        let state = app.state::<AppState>();
+                        let dnd = state.config.lock().map(|c| c.dnd).unwrap_or(false);
+                        let by_cal = state.dnd_set_by_calendar.lock().map(|g| *g).unwrap_or(false);
+                        (dnd, by_cal)
+                    };
+
+                    if in_meeting && !current_dnd {
+                        if let Ok(mut by_cal) = app.state::<AppState>().dnd_set_by_calendar.lock() {
+                            *by_cal = true;
+                        }
+                        let _ = set_dnd_state(&app, true);
+                    } else if !in_meeting && set_by_cal {
+                        if let Ok(mut by_cal) = app.state::<AppState>().dnd_set_by_calendar.lock() {
+                            *by_cal = false;
+                        }
+                        let _ = set_dnd_state(&app, false);
+                    }
+                }
+            }
+        }
+
+        std::thread::sleep(Duration::from_secs(120));
+    });
+}
+
+#[derive(Clone, serde::Serialize)]
+struct CalendarSettings {
+    ics_url: String,
+    auto_dnd: bool,
+}
+
+#[tauri::command]
+fn get_calendar_settings(state: State<'_, AppState>) -> Result<CalendarSettings, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    Ok(CalendarSettings {
+        ics_url: cfg.calendar_ics_url.clone().unwrap_or_default(),
+        auto_dnd: cfg.calendar_auto_dnd,
+    })
+}
+
+#[tauri::command]
+fn set_calendar_settings(
+    state: State<'_, AppState>,
+    ics_url: String,
+    auto_dnd: bool,
+) -> Result<CalendarSettings, String> {
+    let trimmed = ics_url.trim().to_string();
+    if auto_dnd && !trimmed.is_empty() && !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Calendar URL must start with http:// or https://".to_string());
+    }
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    cfg.calendar_ics_url = if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.clone())
+    };
+    cfg.calendar_auto_dnd = auto_dnd;
+    save_config(&cfg)?;
+    Ok(CalendarSettings {
+        ics_url: trimmed,
+        auto_dnd,
+    })
 }
 
 fn spawn_auto_hibernate_loop(app: AppHandle) {
@@ -2364,6 +2445,7 @@ pub fn run() {
             unread_counts: Mutex::new(HashMap::new()),
             hibernated: Mutex::new(HashSet::new()),
             last_active: Mutex::new(initial_last_active),
+            dnd_set_by_calendar: Mutex::new(false),
             notification_targets: Mutex::new(HashMap::new()),
             #[cfg(not(target_os = "windows"))]
             next_notification_id: Mutex::new(1),
@@ -2390,6 +2472,8 @@ pub fn run() {
             set_service_zoom,
             get_autostart,
             set_autostart,
+            get_calendar_settings,
+            set_calendar_settings,
             get_memory_stats,
             set_panel_mode,
             switch_service,
@@ -2446,6 +2530,7 @@ pub fn run() {
             });
 
             spawn_auto_hibernate_loop(app.handle().clone());
+            spawn_calendar_dnd_loop(app.handle().clone());
 
             let app_for_notif = app.handle().clone();
             let _ = app.notification().on_action(move |event| {

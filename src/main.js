@@ -70,6 +70,15 @@ function applyStaticTranslations() {
   document.getElementById("card-startup-desc").textContent = t("cardStartupDesc");
   document.getElementById("card-dnd-title").textContent = t("cardDndTitle");
   document.getElementById("card-dnd-desc").textContent = t("cardDndDesc");
+  document.getElementById("card-calendar-title").textContent = t("cardCalendarTitle");
+  document.getElementById("card-calendar-desc").textContent = t("cardCalendarDesc");
+  document.getElementById("calendar-enable-label").textContent = t("calendarEnable");
+  document.getElementById("input-calendar-url").placeholder = t("calendarPlaceholder");
+  document.getElementById("btn-save-calendar").textContent = t("calendarSave");
+  document.getElementById("calendar-howto").textContent = t("calendarHowTo");
+  document.getElementById("calendar-step-google").textContent = t("calendarStepGoogle");
+  document.getElementById("calendar-step-outlook").textContent = t("calendarStepOutlook");
+  document.getElementById("calendar-step-other").textContent = t("calendarStepOther");
   document.getElementById("card-updates-title").textContent = t("cardUpdatesTitle");
   document.getElementById("card-updates-desc").textContent = t("cardUpdatesDesc");
   document.getElementById("card-shortcuts-title").textContent = t("cardShortcutsTitle");
@@ -703,6 +712,12 @@ async function init() {
   currentLanguage = resolveLanguage(await invoke("get_language"));
   splitRatio = await invoke("get_split_ratio");
   autostartEnabled = await invoke("get_autostart").catch(() => false);
+  const calSettings = await invoke("get_calendar_settings").catch(() => ({
+    ics_url: "",
+    auto_dnd: false,
+  }));
+  document.getElementById("input-calendar-url").value = calSettings.ics_url || "";
+  document.getElementById("input-calendar-auto-dnd").checked = Boolean(calSettings.auto_dnd);
   secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
@@ -819,6 +834,20 @@ async function init() {
     try {
       autostartEnabled = await invoke("set_autostart", { enabled: !autostartEnabled });
       renderAll();
+    } catch (err) {
+      showError(typeof err === "string" ? err : t("errorSave"));
+    }
+  });
+
+  document.getElementById("btn-save-calendar").addEventListener("click", async () => {
+    hideError();
+    setStatus("");
+    try {
+      await invoke("set_calendar_settings", {
+        icsUrl: document.getElementById("input-calendar-url").value.trim(),
+        autoDnd: document.getElementById("input-calendar-auto-dnd").checked,
+      });
+      setStatus(t("calendarSaved"));
     } catch (err) {
       showError(typeof err === "string" ? err : t("errorSave"));
     }
