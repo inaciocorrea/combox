@@ -34,6 +34,14 @@ es: {
 },
 ```
 
+## Adding a new service preset
+
+Presets and their flat SVG icons live in a single file: **`src/presets.js`**. You do **not** need to edit any Rust code.
+
+1. Add a crisp flat SVG icon under `SERVICE_ICONS`.
+2. Add a preset entry to `PRESETS` with `key`, `category` (`"messaging"`, `"email"`, `"work"`, or `"ai"`), `icon`, `name`, `short_label`, `url`, and `allowed_hosts`.
+3. Optionally add its domain matching rule to `inferIconKey` in `src/main.js`.
+
 ## Pull requests
 
 - Keep changes focused and small.
