@@ -69,6 +69,10 @@ pub struct AppConfig {
     pub calendar_ics_url: Option<String>,
     #[serde(default)]
     pub calendar_auto_dnd: bool,
+    #[serde(default = "default_true")]
+    pub spellcheck_enabled: bool,
+    #[serde(default)]
+    pub spellcheck_language: Option<String>,
     pub services: Vec<ServiceConfig>,
 }
 
@@ -81,6 +85,8 @@ impl Default for AppConfig {
             split_ratio: default_split_ratio(),
             calendar_ics_url: None,
             calendar_auto_dnd: false,
+            spellcheck_enabled: true,
+            spellcheck_language: None,
             services: Vec::new(),
         }
     }

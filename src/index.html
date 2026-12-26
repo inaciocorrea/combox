@@ -223,6 +223,28 @@
                 </details>
               </div>
             </div>
+
+            <div class="settings-card calendar-card">
+              <div class="settings-info">
+                <h3 id="card-spellcheck-title">Spell checking</h3>
+                <p id="card-spellcheck-desc">Uses the native OS spell checker inside message inputs.</p>
+              </div>
+              <div class="calendar-controls">
+                <label class="checkbox-field">
+                  <input id="input-spellcheck-enabled" type="checkbox" checked />
+                  <span id="spellcheck-enable-label">Enable spell checking</span>
+                </label>
+                <div class="form-row">
+                  <input
+                    id="input-spellcheck-lang"
+                    class="inline-input grow"
+                    type="text"
+                    placeholder="e.g. pt-BR or en-US (blank = follow UI)"
+                  />
+                  <button id="btn-save-spellcheck" class="primary-btn" type="button">Save</button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Tab: System -->

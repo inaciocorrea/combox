@@ -79,6 +79,11 @@ function applyStaticTranslations() {
   document.getElementById("calendar-step-google").textContent = t("calendarStepGoogle");
   document.getElementById("calendar-step-outlook").textContent = t("calendarStepOutlook");
   document.getElementById("calendar-step-other").textContent = t("calendarStepOther");
+  document.getElementById("card-spellcheck-title").textContent = t("cardSpellcheckTitle");
+  document.getElementById("card-spellcheck-desc").textContent = t("cardSpellcheckDesc");
+  document.getElementById("spellcheck-enable-label").textContent = t("spellcheckEnable");
+  document.getElementById("input-spellcheck-lang").placeholder = t("spellcheckPlaceholder");
+  document.getElementById("btn-save-spellcheck").textContent = t("calendarSave");
   document.getElementById("card-updates-title").textContent = t("cardUpdatesTitle");
   document.getElementById("card-updates-desc").textContent = t("cardUpdatesDesc");
   document.getElementById("card-shortcuts-title").textContent = t("cardShortcutsTitle");
@@ -738,6 +743,12 @@ async function init() {
   }));
   document.getElementById("input-calendar-url").value = calSettings.ics_url || "";
   document.getElementById("input-calendar-auto-dnd").checked = Boolean(calSettings.auto_dnd);
+  const scSettings = await invoke("get_spellcheck_settings").catch(() => ({
+    enabled: true,
+    language: "",
+  }));
+  document.getElementById("input-spellcheck-enabled").checked = scSettings.enabled !== false;
+  document.getElementById("input-spellcheck-lang").value = scSettings.language || "";
   secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
@@ -868,6 +879,20 @@ async function init() {
         autoDnd: document.getElementById("input-calendar-auto-dnd").checked,
       });
       setStatus(t("calendarSaved"));
+    } catch (err) {
+      showError(typeof err === "string" ? err : t("errorSave"));
+    }
+  });
+
+  document.getElementById("btn-save-spellcheck").addEventListener("click", async () => {
+    hideError();
+    setStatus("");
+    try {
+      await invoke("set_spellcheck_settings", {
+        enabled: document.getElementById("input-spellcheck-enabled").checked,
+        language: document.getElementById("input-spellcheck-lang").value.trim(),
+      });
+      setStatus(t("spellcheckSaved"));
     } catch (err) {
       showError(typeof err === "string" ? err : t("errorSave"));
     }

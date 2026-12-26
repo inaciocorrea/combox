@@ -1170,6 +1170,82 @@ struct CalendarSettings {
     auto_dnd: bool,
 }
 
+#[derive(Clone, serde::Serialize)]
+struct SpellcheckSettings {
+    enabled: bool,
+    language: String,
+}
+
+fn build_spellcheck_script(enabled: bool, language: &str) -> String {
+    let lang_json = serde_json::to_string(language).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"
+(() => {{
+  const enabled = {enabled};
+  const lang = {lang_json};
+  const apply = () => {{
+    if (!document.documentElement) return;
+    document.documentElement.spellcheck = enabled;
+    if (lang) document.documentElement.lang = lang;
+  }};
+  if (document.readyState === "loading") {{
+    document.addEventListener("DOMContentLoaded", apply, {{ once: true }});
+  }} else {{
+    apply();
+  }}
+}})();
+"#
+    )
+}
+
+#[tauri::command]
+fn get_spellcheck_settings(state: State<'_, AppState>) -> Result<SpellcheckSettings, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    Ok(SpellcheckSettings {
+        enabled: cfg.spellcheck_enabled,
+        language: cfg.spellcheck_language.clone().unwrap_or_default(),
+    })
+}
+
+#[tauri::command]
+fn set_spellcheck_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+    language: String,
+) -> Result<SpellcheckSettings, String> {
+    let trimmed = language.trim().to_string();
+    {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.spellcheck_enabled = enabled;
+        cfg.spellcheck_language = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.clone())
+        };
+        save_config(&cfg)?;
+    }
+
+    let script = build_spellcheck_script(enabled, &trimmed);
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        let services = state
+            .config
+            .lock()
+            .map(|c| c.services.clone())
+            .unwrap_or_default();
+        for svc in services.iter().filter(|s| s.enabled) {
+            if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
+                let _ = wv.eval(&script);
+            }
+        }
+    }
+
+    Ok(SpellcheckSettings {
+        enabled,
+        language: trimmed,
+    })
+}
+
 #[tauri::command]
 fn get_calendar_settings(state: State<'_, AppState>) -> Result<CalendarSettings, String> {
     let cfg = state.config.lock().map_err(|e| e.to_string())?;
@@ -1672,6 +1748,21 @@ fn create_service_webview(
     {
         builder = builder.initialization_script(WEBVIEW2_NOTIF_BRIDGE_JS);
     }
+
+    let (sc_enabled, sc_lang) = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|cfg| {
+            (
+                cfg.spellcheck_enabled,
+                cfg.spellcheck_language
+                    .clone()
+                    .unwrap_or_else(|| cfg.language.clone()),
+            )
+        })
+        .unwrap_or_else(|_| (true, "en".to_string()));
+    builder = builder.initialization_script(&build_spellcheck_script(sc_enabled, &sc_lang));
 
     // Isolate cookies/storage only for multi-account or explicitly isolated services.
     if service.isolated_session {
@@ -2540,6 +2631,8 @@ pub fn run() {
             set_autostart,
             get_calendar_settings,
             set_calendar_settings,
+            get_spellcheck_settings,
+            set_spellcheck_settings,
             get_memory_stats,
             set_panel_mode,
             switch_service,
