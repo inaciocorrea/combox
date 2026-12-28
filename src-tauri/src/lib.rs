@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    webview::WebviewBuilder,
+    webview::{NewWindowResponse, WebviewBuilder},
     window::WindowBuilder,
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WindowEvent,
 };
@@ -1714,7 +1714,9 @@ fn create_service_webview(
 ) -> Result<(), String> {
     let parsed_url: tauri::Url = service.url.parse().map_err(|e| format!("{e}"))?;
     let allowed_hosts = service.allowed_hosts.clone();
+    let allowed_hosts_new_win = service.allowed_hosts.clone();
     let app_for_nav = app.clone();
+    let app_for_new_win = app.clone();
     let app_for_title = app.clone();
     let svc_id = service.id.clone();
     let svc_name = service.name.clone();
@@ -1724,6 +1726,7 @@ fn create_service_webview(
 
     let open_links_inside = service.open_links_inside;
     let svc_id_for_nav = service.id.clone();
+    let svc_id_for_new_win = service.id.clone();
 
     let mut builder = WebviewBuilder::new(service_label(&service.id), WebviewUrl::External(parsed_url))
         .on_navigation(move |url| {
@@ -1739,6 +1742,28 @@ fn create_service_webview(
             }
             let _ = app_for_nav.opener().open_url(url.as_str(), None::<&str>);
             false
+        })
+        // Handle target="_blank" and window.open() links (used by WhatsApp, Telegram, Slack, etc.).
+        .on_new_window(move |url, _features| {
+            let scheme = url.scheme();
+            if scheme == "about" || scheme == "blob" || scheme == "data" {
+                return NewWindowResponse::Allow;
+            }
+            if open_deep_link(&app_for_new_win, url.as_str(), Some(&svc_id_for_new_win)) {
+                return NewWindowResponse::Deny;
+            }
+            if open_links_inside || is_allowed_url(&url, &allowed_hosts_new_win) {
+                if let Ok(js_url) = serde_json::to_string(url.as_str()) {
+                    if let Some(window) = app_for_new_win.get_window(MAIN_WINDOW_LABEL) {
+                        if let Some(wv) = window.get_webview(&service_label(&svc_id_for_new_win)) {
+                            let _ = wv.eval(&format!("window.location.href = {js_url};"));
+                        }
+                    }
+                }
+                return NewWindowResponse::Deny;
+            }
+            let _ = app_for_new_win.opener().open_url(url.as_str(), None::<&str>);
+            NewWindowResponse::Deny
         })
         .on_document_title_changed(move |_webview, title| {
             handle_title_change(&app_for_title, &svc_id, &svc_name, &title);
