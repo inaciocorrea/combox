@@ -1706,6 +1706,16 @@ fn setup_webview_hooks(
     });
 }
 
+fn open_in_browser(app: &AppHandle, url: &str) {
+    let app_bg = app.clone();
+    let url_owned = url.to_string();
+    std::thread::spawn(move || {
+        if let Err(e) = app_bg.opener().open_url(&url_owned, None::<&str>) {
+            eprintln!("[combox] failed to open URL '{url_owned}': {e}");
+        }
+    });
+}
+
 fn create_service_webview(
     app: &AppHandle,
     window: &tauri::Window,
@@ -1740,11 +1750,13 @@ fn create_service_webview(
             if open_links_inside || is_allowed_url(url, &allowed_hosts) {
                 return true;
             }
-            let _ = app_for_nav.opener().open_url(url.as_str(), None::<&str>);
+            eprintln!("[combox] on_navigation external ({svc_id_for_nav}): {url}");
+            open_in_browser(&app_for_nav, url.as_str());
             false
         })
         // Handle target="_blank" and window.open() links (used by WhatsApp, Telegram, Slack, etc.).
         .on_new_window(move |url, _features| {
+            eprintln!("[combox] on_new_window ({svc_id_for_new_win}): {url}");
             let scheme = url.scheme();
             if scheme == "about" || scheme == "blob" || scheme == "data" {
                 return NewWindowResponse::Allow;
@@ -1762,7 +1774,7 @@ fn create_service_webview(
                 }
                 return NewWindowResponse::Deny;
             }
-            let _ = app_for_new_win.opener().open_url(url.as_str(), None::<&str>);
+            open_in_browser(&app_for_new_win, url.as_str());
             NewWindowResponse::Deny
         })
         .on_document_title_changed(move |_webview, title| {
