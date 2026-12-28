@@ -1816,13 +1816,11 @@ fn create_service_webview(
             if open_links_inside || is_allowed_url(url, &allowed_hosts) {
                 return true;
             }
-            eprintln!("[combox] on_navigation external ({svc_id_for_nav}): {url}");
             open_in_browser(&app_for_nav, url.as_str());
             false
         })
         // Handle target="_blank" and window.open() links (used by WhatsApp, Telegram, Slack, etc.).
         .on_new_window(move |url, _features| {
-            eprintln!("[combox] on_new_window ({svc_id_for_new_win}): {url}");
             let scheme = url.scheme();
             if scheme == "about" || scheme == "blob" || scheme == "data" {
                 return NewWindowResponse::Allow;
