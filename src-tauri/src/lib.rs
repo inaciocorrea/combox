@@ -1462,13 +1462,15 @@ fn setup_webview_hooks(
             ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
             COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         },
-        AcceleratorKeyPressedEventHandler, PermissionRequestedEventHandler,
-        WebMessageReceivedEventHandler,
+        AcceleratorKeyPressedEventHandler, NewWindowRequestedEventHandler,
+        PermissionRequestedEventHandler, WebMessageReceivedEventHandler,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
     use windows_core::{Interface, PWSTR};
 
     let app_for_keys = app.clone();
+    let app_for_nw = app.clone();
+    let svc_id_for_nw = service_id.clone();
     let _ = webview.with_webview(move |platform_webview| unsafe {
         let controller = platform_webview.controller();
         let Ok(core) = controller.CoreWebView2() else {
@@ -1493,6 +1495,63 @@ fn setup_webview_hooks(
             }));
         let mut permission_token = 0i64;
         let _ = core.add_PermissionRequested(&permission_handler, &mut permission_token);
+
+        let new_window_handler = NewWindowRequestedEventHandler::create(Box::new(
+            move |_sender, args| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                let mut raw_uri = PWSTR::null();
+                if args.Uri(&mut raw_uri).is_err() {
+                    return Ok(());
+                }
+                let uri = take_pwstr(raw_uri);
+                let trimmed = uri.trim();
+                if trimmed.is_empty() || trimmed == "about:blank" {
+                    return Ok(());
+                }
+
+                let Ok(parsed) = tauri::Url::parse(trimmed) else {
+                    return Ok(());
+                };
+
+                let (open_inside, allowed_hosts) = app_for_nw
+                    .state::<AppState>()
+                    .config
+                    .lock()
+                    .ok()
+                    .and_then(|cfg| {
+                        cfg.services
+                            .iter()
+                            .find(|s| s.id == svc_id_for_nw)
+                            .map(|s| (s.open_links_inside, s.allowed_hosts.clone()))
+                    })
+                    .unwrap_or((false, Vec::new()));
+
+                if open_deep_link(&app_for_nw, trimmed, Some(&svc_id_for_nw)) {
+                    let _ = args.SetHandled(true);
+                    return Ok(());
+                }
+
+                if open_inside || is_allowed_url(&parsed, &allowed_hosts) {
+                    if let Ok(js_url) = serde_json::to_string(trimmed) {
+                        if let Some(window) = app_for_nw.get_window(MAIN_WINDOW_LABEL) {
+                            if let Some(wv) = window.get_webview(&service_label(&svc_id_for_nw)) {
+                                let _ = wv.eval(&format!("window.location.href = {js_url};"));
+                            }
+                        }
+                    }
+                    let _ = args.SetHandled(true);
+                    return Ok(());
+                }
+
+                open_in_browser(&app_for_nw, trimmed);
+                let _ = args.SetHandled(true);
+                Ok(())
+            },
+        ));
+        let mut nw_token = 0i64;
+        let _ = core.add_NewWindowRequested(&new_window_handler, &mut nw_token);
 
         let web_msg_handler = WebMessageReceivedEventHandler::create(Box::new(
             move |_sender, args| {
