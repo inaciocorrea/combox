@@ -90,6 +90,31 @@ const WEBVIEW2_NOTIF_BRIDGE_JS: &str = r#"
       return origShow.call(this, title, options);
     };
   }
+
+  // Forward external <a target="_blank"> clicks (e.g. rel="noopener noreferrer" in WhatsApp Web)
+  // directly to the Combox host, since WebView2 may drop them before on_new_window fires.
+  document.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const target = event.target;
+    const anchor = target && typeof target.closest === "function" ? target.closest("a[href]") : null;
+    if (!anchor) return;
+    if (anchor.target !== "_blank") return;
+    let url;
+    try {
+      url = new URL(anchor.href, window.location.href);
+    } catch (_) {
+      return;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return;
+    if (url.origin === window.location.origin) return;
+    if (!window.chrome || !window.chrome.webview || !window.chrome.webview.postMessage) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.chrome.webview.postMessage(JSON.stringify({
+      type: "combox-open-url",
+      url: url.href,
+    }));
+  }, true);
 })();
 "#;
 
@@ -1507,7 +1532,48 @@ fn setup_webview_hooks(
                 let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
                     return Ok(());
                 };
-                if value.get("type").and_then(|v| v.as_str()) != Some("combox-notification") {
+                let msg_type = value.get("type").and_then(|v| v.as_str());
+
+                if msg_type == Some("combox-open-url") {
+                    if let Some(raw_url) = value.get("url").and_then(|v| v.as_str()) {
+                        let trimmed = raw_url.trim();
+                        if let Ok(parsed) = tauri::Url::parse(trimmed) {
+                            let (open_inside, allowed_hosts) = app
+                                .state::<AppState>()
+                                .config
+                                .lock()
+                                .ok()
+                                .and_then(|cfg| {
+                                    cfg.services
+                                        .iter()
+                                        .find(|s| s.id == service_id)
+                                        .map(|s| (s.open_links_inside, s.allowed_hosts.clone()))
+                                })
+                                .unwrap_or((false, Vec::new()));
+
+                            if open_deep_link(&app, trimmed, Some(&service_id)) {
+                                return Ok(());
+                            }
+                            if open_inside || is_allowed_url(&parsed, &allowed_hosts) {
+                                if let Ok(js_url) = serde_json::to_string(trimmed) {
+                                    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+                                        if let Some(wv) =
+                                            window.get_webview(&service_label(&service_id))
+                                        {
+                                            let _ = wv
+                                                .eval(&format!("window.location.href = {js_url};"));
+                                        }
+                                    }
+                                }
+                            } else {
+                                open_in_browser(&app, trimmed);
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+
+                if msg_type != Some("combox-notification") {
                     return Ok(());
                 }
                 if is_notifications_suppressed(&app, &service_id) {
