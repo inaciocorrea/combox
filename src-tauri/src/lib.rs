@@ -522,7 +522,7 @@ fn snooze_dnd(app: &AppHandle, minutes: u64) -> Result<bool, String> {
         }
         if let Ok(mut until) = state.dnd_until.lock() {
             *until = Some(Instant::now() + Duration::from_secs(minutes.saturating_mul(60)));
-        }
+        };
     }
     set_dnd_state(app, true)
 }
