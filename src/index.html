@@ -26,8 +26,17 @@
           <button id="btn-split" class="icon-btn" type="button" title="Split View — two apps side by side (Ctrl+\)">
             ◫
           </button>
-          <button id="btn-add" class="icon-btn" type="button" title="Add or manage apps">
+          <button id="btn-activity" class="icon-btn" type="button" title="Recent notifications">
+            🔔
+          </button>
+          <button id="btn-dnd-quick" class="icon-btn" type="button" title="Do not disturb / Snooze">
+            🌙
+          </button>
+          <button id="btn-add" class="icon-btn" type="button" title="Add new app">
             +
+          </button>
+          <button id="btn-settings" class="icon-btn" type="button" title="Settings">
+            ⚙
           </button>
           <button id="btn-reload" class="icon-btn" type="button" title="Reload active app">
             ↻
@@ -39,32 +48,26 @@
         <div class="panel-inner">
           <header class="panel-header">
             <div>
-              <h1 id="panel-title">Add app</h1>
-              <p id="panel-subtitle" class="subtitle">
-                Pick a preset or enter the URL of any web app.
-              </p>
+              <h1 id="panel-title">Settings</h1>
+              <p id="panel-subtitle" class="subtitle"></p>
             </div>
             <button id="btn-close-panel" class="secondary-btn" type="button" hidden>
               Back
             </button>
           </header>
 
-          <nav id="panel-tabs" class="panel-tabs" aria-label="Settings sections">
+          <!-- Only shown in Settings mode -->
+          <nav id="panel-tabs" class="panel-tabs" aria-label="Settings sections" hidden>
             <button id="tab-apps" class="panel-tab active" type="button" data-tab="apps">Apps</button>
-            <button id="tab-activity" class="panel-tab" type="button" data-tab="activity">Activity</button>
+            <button id="tab-notifications" class="panel-tab" type="button" data-tab="notifications">Notifications</button>
             <button id="tab-general" class="panel-tab" type="button" data-tab="general">General</button>
             <button id="tab-system" class="panel-tab" type="button" data-tab="system">System</button>
           </nav>
 
           <p id="status-message" class="status-message" hidden></p>
 
-          <!-- Tab: Apps -->
-          <div id="pane-apps" class="tab-pane">
-            <section id="installed-section" class="section" hidden>
-              <h2 id="installed-heading">Added apps</h2>
-              <div id="installed-list" class="installed-list"></div>
-            </section>
-
+          <!-- View: Add / Edit App (opened via + or Edit button) -->
+          <div id="pane-add" class="tab-pane" hidden>
             <section class="section">
               <div class="presets-header">
                 <h2 id="presets-heading">Quick presets</h2>
@@ -155,7 +158,7 @@
             </section>
           </div>
 
-          <!-- Tab: Activity -->
+          <!-- View: Activity (opened directly via Bell icon) -->
           <div id="pane-activity" class="tab-pane" hidden>
             <div class="activity-header">
               <button id="btn-clear-activity" class="secondary-btn" type="button">Clear</button>
@@ -163,35 +166,19 @@
             <div id="activity-list" class="activity-list"></div>
           </div>
 
-          <!-- Tab: General -->
-          <div id="pane-general" class="tab-pane" hidden>
-            <div class="settings-card">
-              <div class="settings-info">
-                <h3 id="card-layout-title">Bar layout</h3>
-                <p id="card-layout-desc">Choose compact tabs at the top or a classic vertical rail on the left.</p>
-              </div>
-              <div class="segmented" role="group" aria-label="Bar layout">
-                <button id="btn-layout-top" class="seg-btn" type="button">Top tab bar</button>
-                <button id="btn-layout-side" class="seg-btn" type="button">Side rail</button>
-              </div>
+          <!-- Settings Tab: Apps -->
+          <div id="pane-apps" class="tab-pane" hidden>
+            <div class="activity-header">
+              <button id="btn-add-from-settings" class="primary-btn" type="button">+ Add app</button>
             </div>
+            <section id="installed-section" class="section" hidden>
+              <h2 id="installed-heading" hidden>Added apps</h2>
+              <div id="installed-list" class="installed-list"></div>
+            </section>
+          </div>
 
-            <div class="settings-card">
-              <div class="settings-info">
-                <h3 id="card-language-title">Language</h3>
-                <p id="card-language-desc">Interface language (saved automatically).</p>
-              </div>
-              <button id="btn-lang" class="secondary-btn" type="button">EN</button>
-            </div>
-
-            <div class="settings-card">
-              <div class="settings-info">
-                <h3 id="card-startup-title">Startup</h3>
-                <p id="card-startup-desc">Launch Combox minimized to the system tray when you log in.</p>
-              </div>
-              <button id="btn-autostart" class="secondary-btn" type="button">Start at login: OFF</button>
-            </div>
-
+          <!-- Settings Tab: Notifications & Focus -->
+          <div id="pane-notifications" class="tab-pane" hidden>
             <div class="settings-card">
               <div class="settings-info">
                 <h3 id="card-dnd-title">Notifications</h3>
@@ -203,6 +190,22 @@
                 <button id="btn-snooze-60" class="mini-btn" type="button">1h</button>
                 <button id="btn-snooze-120" class="mini-btn" type="button">2h</button>
                 <button id="btn-test-notif" class="secondary-btn" type="button">Test notification</button>
+              </div>
+            </div>
+
+            <div class="settings-card calendar-card">
+              <div class="settings-info">
+                <h3 id="card-vip-title">VIP contacts &amp; keywords</h3>
+                <p id="card-vip-desc">Comma-separated names or words that always bypass DND and mute.</p>
+              </div>
+              <div class="form-row">
+                <input
+                  id="input-vip-rules"
+                  class="inline-input grow"
+                  type="text"
+                  placeholder="e.g. Boss, urgent, prod down"
+                />
+                <button id="btn-save-vip" class="primary-btn" type="button">Save</button>
               </div>
             </div>
 
@@ -235,6 +238,36 @@
                 </details>
               </div>
             </div>
+          </div>
+
+          <!-- Settings Tab: General -->
+          <div id="pane-general" class="tab-pane" hidden>
+            <div class="settings-card">
+              <div class="settings-info">
+                <h3 id="card-layout-title">Bar layout</h3>
+                <p id="card-layout-desc">Choose compact tabs at the top or a classic vertical rail on the left.</p>
+              </div>
+              <div class="segmented" role="group" aria-label="Bar layout">
+                <button id="btn-layout-top" class="seg-btn" type="button">Top tab bar</button>
+                <button id="btn-layout-side" class="seg-btn" type="button">Side rail</button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-info">
+                <h3 id="card-language-title">Language</h3>
+                <p id="card-language-desc">Interface language (saved automatically).</p>
+              </div>
+              <button id="btn-lang" class="secondary-btn" type="button">EN</button>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-info">
+                <h3 id="card-startup-title">Startup</h3>
+                <p id="card-startup-desc">Launch Combox minimized to the system tray when you log in.</p>
+              </div>
+              <button id="btn-autostart" class="secondary-btn" type="button">Start at login: OFF</button>
+            </div>
 
             <div class="settings-card calendar-card">
               <div class="settings-info">
@@ -257,25 +290,9 @@
                 </div>
               </div>
             </div>
-
-            <div class="settings-card calendar-card">
-              <div class="settings-info">
-                <h3 id="card-vip-title">VIP contacts &amp; keywords</h3>
-                <p id="card-vip-desc">Comma-separated names or words that always bypass DND and mute.</p>
-              </div>
-              <div class="form-row">
-                <input
-                  id="input-vip-rules"
-                  class="inline-input grow"
-                  type="text"
-                  placeholder="e.g. Boss, urgent, prod down"
-                />
-                <button id="btn-save-vip" class="primary-btn" type="button">Save</button>
-              </div>
-            </div>
           </div>
 
-          <!-- Tab: System -->
+          <!-- Settings Tab: System -->
           <div id="pane-system" class="tab-pane" hidden>
             <div class="settings-card">
               <div class="settings-info">

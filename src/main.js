@@ -7,6 +7,7 @@ let services = [];
 let activeId = null;
 let secondaryId = null;
 let panelOpen = false;
+let panelMode = "settings"; // "add" | "activity" | "settings"
 let paletteOpen = false;
 let paletteIndex = 0;
 let paletteItems = [];
@@ -57,11 +58,15 @@ function applyStaticTranslations() {
   document.getElementById("btn-split-shrink").title = t("splitShrinkTitle");
   document.getElementById("btn-split-grow").title = t("splitGrowTitle");
   document.getElementById("btn-add").title = t("addTitle");
+  document.getElementById("btn-activity").title = t("activityBtnTitle");
+  document.getElementById("btn-dnd-quick").title = t("dndQuickTitle");
+  document.getElementById("btn-settings").title = t("settingsTitle");
   document.getElementById("btn-reload").title = t("reloadTitle");
   document.getElementById("tab-apps").textContent = t("tabApps");
-  document.getElementById("tab-activity").textContent = t("tabActivity");
+  document.getElementById("tab-notifications").textContent = t("tabNotifications");
   document.getElementById("tab-general").textContent = t("tabGeneral");
   document.getElementById("tab-system").textContent = t("tabSystem");
+  document.getElementById("btn-add-from-settings").textContent = `+ ${t("addSubmit")}`;
   document.getElementById("btn-clear-activity").textContent = t("activityClear");
   document.getElementById("card-layout-title").textContent = t("cardLayoutTitle");
   document.getElementById("card-layout-desc").textContent = t("cardLayoutDesc");
@@ -269,7 +274,13 @@ function renderSidebar() {
   document.getElementById("btn-split-swap").hidden = !splitOn || panelOpen;
   document.getElementById("btn-split-shrink").hidden = !splitOn || panelOpen;
   document.getElementById("btn-split-grow").hidden = !splitOn || panelOpen;
-  document.getElementById("btn-add").classList.toggle("active", panelOpen);
+  const actBtn = document.getElementById("btn-activity");
+  actBtn.classList.toggle("active", panelOpen && panelMode === "activity");
+  actBtn.classList.toggle("has-dot", notificationHistory.length > 0 && !(panelOpen && panelMode === "activity"));
+  const dndQuick = document.getElementById("btn-dnd-quick");
+  dndQuick.classList.toggle("dnd-active", dndEnabled);
+  document.getElementById("btn-add").classList.toggle("active", panelOpen && panelMode === "add");
+  document.getElementById("btn-settings").classList.toggle("active", panelOpen && panelMode === "settings");
   document.getElementById("btn-reload").hidden = services.length === 0 || panelOpen;
 }
 
@@ -345,7 +356,8 @@ function startEdit(service) {
   document.getElementById("input-notify-title").checked = Boolean(service.notify_on_title_change);
   document.getElementById("btn-submit").textContent = t("saveSubmit");
   document.getElementById("btn-cancel-edit").hidden = false;
-  activeTab = "apps";
+  panelMode = "add";
+  panelOpen = true;
   const details = document.querySelector(".advanced");
   if (details) details.open = true;
   hideError();
@@ -575,31 +587,51 @@ function renderPanel() {
   if (!panelOpen) return;
 
   const isEmpty = services.length === 0;
-  document.getElementById("panel-tabs").hidden = isEmpty;
-  if (isEmpty) activeTab = "apps";
+  if (isEmpty) panelMode = "add";
 
-  for (const name of ["apps", "activity", "general", "system"]) {
+  const showTabs = !isEmpty && panelMode === "settings";
+  document.getElementById("panel-tabs").hidden = !showTabs;
+
+  const allPanes = ["add", "activity", "apps", "notifications", "general", "system"];
+  for (const name of allPanes) {
+    document.getElementById(`pane-${name}`).hidden = true;
+  }
+
+  for (const name of ["apps", "notifications", "general", "system"]) {
     document.getElementById(`tab-${name}`).classList.toggle("active", activeTab === name);
-    document.getElementById(`pane-${name}`).hidden = activeTab !== name;
   }
 
   let title = t("addAppTitle");
   let subtitle = t("addAppSubtitle");
-  if (isEmpty) {
-    title = t("welcomeTitle");
-    subtitle = t("welcomeSubtitle");
-  } else if (activeTab === "activity") {
+
+  if (panelMode === "add") {
+    document.getElementById("pane-add").hidden = false;
+    if (isEmpty) {
+      title = t("welcomeTitle");
+      subtitle = t("welcomeSubtitle");
+    } else if (editingServiceId) {
+      title = t("editAppTitle");
+      subtitle = t("editAppSubtitle");
+    }
+  } else if (panelMode === "activity") {
+    document.getElementById("pane-activity").hidden = false;
     title = t("settingsActivityTitle");
     subtitle = t("settingsActivitySubtitle");
-  } else if (activeTab === "general") {
-    title = t("settingsGeneralTitle");
-    subtitle = t("settingsGeneralSubtitle");
-  } else if (activeTab === "system") {
-    title = t("settingsSystemTitle");
-    subtitle = t("settingsSystemSubtitle");
-  } else if (editingServiceId) {
-    title = t("editAppTitle");
-    subtitle = t("editAppSubtitle");
+  } else {
+    document.getElementById(`pane-${activeTab}`).hidden = false;
+    if (activeTab === "apps") {
+      title = t("settingsAppsTitle");
+      subtitle = t("settingsAppsSubtitle");
+    } else if (activeTab === "notifications") {
+      title = t("settingsNotifTitle");
+      subtitle = t("settingsNotifSubtitle");
+    } else if (activeTab === "general") {
+      title = t("settingsGeneralTitle");
+      subtitle = t("settingsGeneralSubtitle");
+    } else if (activeTab === "system") {
+      title = t("settingsSystemTitle");
+      subtitle = t("settingsSystemSubtitle");
+    }
   }
 
   document.getElementById("panel-title").textContent = title;
@@ -779,13 +811,15 @@ async function refreshMemoryStats() {
   }
 }
 
-async function openPanel() {
+async function openPanel(mode = "settings", tab = activeTab) {
+  panelMode = services.length === 0 ? "add" : mode;
+  activeTab = tab;
   panelOpen = true;
   hideError();
   setStatus("");
   renderAll();
   await invoke("set_panel_mode", { expanded: true });
-  if (activeTab === "system") refreshMemoryStats();
+  if (panelMode === "settings" && activeTab === "system") refreshMemoryStats();
 }
 
 async function closePanel() {
@@ -823,6 +857,7 @@ async function init() {
   secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
+  panelMode = services.length === 0 ? "add" : "settings";
   renderAll();
   if (panelOpen) refreshMemoryStats();
 
@@ -899,12 +934,38 @@ async function init() {
     renderAll();
   });
 
-  document.getElementById("btn-add").addEventListener("click", async () => {
-    if (panelOpen) {
+  document.getElementById("btn-activity").addEventListener("click", async () => {
+    if (panelOpen && panelMode === "activity") {
       await closePanel();
     } else {
-      await openPanel();
+      await openPanel("activity");
     }
+  });
+
+  document.getElementById("btn-dnd-quick").addEventListener("click", async () => {
+    await invoke("show_dnd_menu");
+  });
+
+  document.getElementById("btn-add").addEventListener("click", async () => {
+    if (panelOpen && panelMode === "add") {
+      await closePanel();
+    } else {
+      resetFormMode();
+      await openPanel("add");
+    }
+  });
+
+  document.getElementById("btn-settings").addEventListener("click", async () => {
+    if (panelOpen && panelMode === "settings") {
+      await closePanel();
+    } else {
+      await openPanel("settings", activeTab);
+    }
+  });
+
+  document.getElementById("btn-add-from-settings").addEventListener("click", async () => {
+    resetFormMode();
+    await openPanel("add");
   });
 
   document.getElementById("btn-close-panel").addEventListener("click", closePanel);

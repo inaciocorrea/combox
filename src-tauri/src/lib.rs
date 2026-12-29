@@ -2708,6 +2708,45 @@ fn test_notification(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn show_dnd_menu(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let window = app
+        .get_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "Main window not found".to_string())?;
+    let dnd = state.config.lock().map(|c| c.dnd).unwrap_or(false);
+
+    let toggle_item = MenuItem::with_id(
+        &app,
+        "toggle-dnd",
+        if dnd {
+            "Disable Do Not Disturb"
+        } else {
+            "Enable Do Not Disturb"
+        },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let s30 = MenuItem::with_id(&app, "dnd-30", "Snooze 30 min", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let s60 = MenuItem::with_id(&app, "dnd-60", "Snooze 1 hour", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let s120 = MenuItem::with_id(&app, "dnd-120", "Snooze 2 hours", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let test_item = MenuItem::with_id(
+        &app,
+        "test-notification",
+        "Test notification",
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let menu = Menu::with_items(&app, &[&toggle_item, &s30, &s60, &s120, &test_item])
+        .map_err(|e| e.to_string())?;
+    window.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn show_service_menu(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2942,6 +2981,7 @@ pub fn run() {
             hibernate_service,
             remove_service,
             reload_service,
+            show_dnd_menu,
             show_service_menu,
             test_notification
         ])

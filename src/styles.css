@@ -301,6 +301,22 @@ body {
   background: var(--bg-active);
 }
 
+.icon-btn.dnd-active {
+  color: #f5a524;
+  background: rgba(245, 165, 36, 0.16);
+}
+
+.icon-btn.has-dot::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 /* ---- Management panel ---- */
 .panel {
   flex: 1;
