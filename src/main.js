@@ -967,6 +967,14 @@ async function init() {
     renderAll();
   });
 
+  for (const minutes of [30, 60, 120]) {
+    document.getElementById(`btn-snooze-${minutes}`).addEventListener("click", async () => {
+      dndEnabled = await invoke("snooze_dnd_minutes", { minutes });
+      setStatus(t("snoozeActive").replace("{min}", String(minutes)));
+      renderAll();
+    });
+  }
+
   document.getElementById("btn-test-notif").addEventListener("click", async () => {
     hideError();
     try {

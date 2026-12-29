@@ -8,7 +8,7 @@ use config::{
     load_or_create_config, save_config, service_data_dir, unique_service_id, AppConfig,
     ServiceConfig,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -127,6 +127,7 @@ struct AppState {
     hibernated: Mutex<HashSet<String>>,
     last_active: Mutex<HashMap<String, Instant>>,
     dnd_set_by_calendar: Mutex<bool>,
+    dnd_until: Mutex<Option<Instant>>,
     notification_targets: Mutex<HashMap<i32, String>>,
     #[cfg(not(target_os = "windows"))]
     next_notification_id: Mutex<i32>,
@@ -409,22 +410,36 @@ fn update_taskbar_and_tray(app: &AppHandle, total: u32) {
 }
 
 fn build_tray_menu(app: &AppHandle, dnd: bool) -> tauri::Result<Menu<tauri::Wry>> {
-    let show_item = MenuItem::with_id(app, "show", "Abrir Combox", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", "Open Combox", true, None::<&str>)?;
     let dnd_label = if dnd {
-        "Desativar Não perturbe"
+        "Disable Do Not Disturb"
     } else {
-        "Não perturbe"
+        "Do Not Disturb"
     };
     let dnd_item = MenuItem::with_id(app, "toggle-dnd", dnd_label, true, None::<&str>)?;
+    let snooze_30_item = MenuItem::with_id(app, "dnd-30", "Snooze 30 min", true, None::<&str>)?;
+    let snooze_60_item = MenuItem::with_id(app, "dnd-60", "Snooze 1 hour", true, None::<&str>)?;
+    let snooze_120_item = MenuItem::with_id(app, "dnd-120", "Snooze 2 hours", true, None::<&str>)?;
     let test_notif_item = MenuItem::with_id(
         app,
         "test-notification",
-        "Testar notificação",
+        "Test notification",
         true,
         None::<&str>,
     )?;
-    let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-    Menu::with_items(app, &[&show_item, &dnd_item, &test_notif_item, &quit_item])
+    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    Menu::with_items(
+        app,
+        &[
+            &show_item,
+            &dnd_item,
+            &snooze_30_item,
+            &snooze_60_item,
+            &snooze_120_item,
+            &test_notif_item,
+            &quit_item,
+        ],
+    )
 }
 
 fn refresh_tray_menu(app: &AppHandle, dnd: bool) {
@@ -457,12 +472,52 @@ fn set_dnd_state(app: &AppHandle, enabled: bool) -> Result<bool, String> {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
         cfg.dnd = enabled;
         save_config(&cfg)?;
+        if !enabled {
+            if let Ok(mut until) = state.dnd_until.lock() {
+                *until = None;
+            }
+        }
     }
 
     refresh_tray_menu(app, enabled);
     update_taskbar_and_tray(app, total_unread(app));
     let _ = app.emit_to(SIDEBAR_LABEL, "dnd-changed", enabled);
     Ok(enabled)
+}
+
+fn snooze_dnd(app: &AppHandle, minutes: u64) -> Result<bool, String> {
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut by_cal) = state.dnd_set_by_calendar.lock() {
+            *by_cal = false;
+        }
+        if let Ok(mut until) = state.dnd_until.lock() {
+            *until = Some(Instant::now() + Duration::from_secs(minutes.saturating_mul(60)));
+        }
+    }
+    set_dnd_state(app, true)
+}
+
+fn spawn_dnd_snooze_loop(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(15));
+        let expired = {
+            let state = app.state::<AppState>();
+            let Ok(mut until) = state.dnd_until.lock() else {
+                continue;
+            };
+            match *until {
+                Some(deadline) if Instant::now() >= deadline => {
+                    *until = None;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if expired {
+            let _ = set_dnd_state(&app, false);
+        }
+    });
 }
 
 fn toggle_service_mute(app: &AppHandle, service_id: &str) -> Result<bool, String> {
@@ -1409,6 +1464,18 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
         let _ = set_dnd_state(app, !current);
         return;
     }
+    if id == "dnd-30" {
+        let _ = snooze_dnd(app, 30);
+        return;
+    }
+    if id == "dnd-60" {
+        let _ = snooze_dnd(app, 60);
+        return;
+    }
+    if id == "dnd-120" {
+        let _ = snooze_dnd(app, 120);
+        return;
+    }
     if id == "test-notification" {
         let _ = send_test_notification(app);
         return;
@@ -2003,6 +2070,11 @@ fn set_layout(app: AppHandle, state: State<'_, AppState>, layout: String) -> Res
 #[tauri::command]
 fn set_dnd(app: AppHandle, enabled: bool) -> Result<bool, String> {
     set_dnd_state(&app, enabled)
+}
+
+#[tauri::command]
+fn snooze_dnd_minutes(app: AppHandle, minutes: u64) -> Result<bool, String> {
+    snooze_dnd(&app, minutes)
 }
 
 #[tauri::command]
@@ -2703,6 +2775,7 @@ pub fn run() {
             hibernated: Mutex::new(HashSet::new()),
             last_active: Mutex::new(initial_last_active),
             dnd_set_by_calendar: Mutex::new(false),
+            dnd_until: Mutex::new(None),
             notification_targets: Mutex::new(HashMap::new()),
             #[cfg(not(target_os = "windows"))]
             next_notification_id: Mutex::new(1),
@@ -2719,6 +2792,7 @@ pub fn run() {
             get_layout,
             set_layout,
             set_dnd,
+            snooze_dnd_minutes,
             toggle_mute_service,
             toggle_audio_mute_service,
             get_split_state,
@@ -2791,6 +2865,7 @@ pub fn run() {
 
             spawn_auto_hibernate_loop(app.handle().clone());
             spawn_calendar_dnd_loop(app.handle().clone());
+            spawn_dnd_snooze_loop(app.handle().clone());
 
             let app_for_notif = app.handle().clone();
             let _ = app.notification().on_action(move |event| {
