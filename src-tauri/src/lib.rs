@@ -438,25 +438,93 @@ fn update_taskbar_and_tray(app: &AppHandle, total: u32) {
     }
 }
 
+fn is_pt_language(app: &AppHandle) -> bool {
+    app.state::<AppState>()
+        .config
+        .lock()
+        .map(|cfg| cfg.language.to_ascii_lowercase().starts_with("pt"))
+        .unwrap_or(false)
+}
+
+fn apply_all_audio_mutes(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        let (dnd, services) = app
+            .state::<AppState>()
+            .config
+            .lock()
+            .map(|cfg| (cfg.dnd, cfg.services.clone()))
+            .unwrap_or_else(|_| (false, Vec::new()));
+
+        if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+            for svc in services.iter().filter(|s| s.enabled) {
+                if let Some(wv) = window.get_webview(&service_label(&svc.id)) {
+                    apply_webview_audio_mute(&wv, dnd || svc.audio_muted);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
+}
+
 fn build_tray_menu(app: &AppHandle, dnd: bool) -> tauri::Result<Menu<tauri::Wry>> {
-    let show_item = MenuItem::with_id(app, "show", "Open Combox", true, None::<&str>)?;
-    let dnd_label = if dnd {
-        "Disable Do Not Disturb"
-    } else {
-        "Do Not Disturb"
-    };
-    let dnd_item = MenuItem::with_id(app, "toggle-dnd", dnd_label, true, None::<&str>)?;
-    let snooze_30_item = MenuItem::with_id(app, "dnd-30", "Snooze 30 min", true, None::<&str>)?;
-    let snooze_60_item = MenuItem::with_id(app, "dnd-60", "Snooze 1 hour", true, None::<&str>)?;
-    let snooze_120_item = MenuItem::with_id(app, "dnd-120", "Snooze 2 hours", true, None::<&str>)?;
-    let test_notif_item = MenuItem::with_id(
+    let pt = is_pt_language(app);
+    let show_item = MenuItem::with_id(
         app,
-        "test-notification",
-        "Test notification",
+        "show",
+        if pt { "Abrir Combox" } else { "Open Combox" },
         true,
         None::<&str>,
     )?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let dnd_label = match (pt, dnd) {
+        (true, true) => "Desativar Não perturbe",
+        (true, false) => "Não perturbe",
+        (false, true) => "Disable Do Not Disturb",
+        (false, false) => "Do Not Disturb",
+    };
+    let dnd_item = MenuItem::with_id(app, "toggle-dnd", dnd_label, true, None::<&str>)?;
+    let snooze_30_item = MenuItem::with_id(
+        app,
+        "dnd-30",
+        if pt { "Pausar 30 min" } else { "Snooze 30 min" },
+        true,
+        None::<&str>,
+    )?;
+    let snooze_60_item = MenuItem::with_id(
+        app,
+        "dnd-60",
+        if pt { "Pausar 1 hora" } else { "Snooze 1 hour" },
+        true,
+        None::<&str>,
+    )?;
+    let snooze_120_item = MenuItem::with_id(
+        app,
+        "dnd-120",
+        if pt { "Pausar 2 horas" } else { "Snooze 2 hours" },
+        true,
+        None::<&str>,
+    )?;
+    let test_notif_item = MenuItem::with_id(
+        app,
+        "test-notification",
+        if pt {
+            "Testar notificação"
+        } else {
+            "Test notification"
+        },
+        true,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(
+        app,
+        "quit",
+        if pt { "Sair" } else { "Quit" },
+        true,
+        None::<&str>,
+    )?;
     Menu::with_items(
         app,
         &[
@@ -509,6 +577,7 @@ fn set_dnd_state(app: &AppHandle, enabled: bool) -> Result<bool, String> {
     }
 
     refresh_tray_menu(app, enabled);
+    apply_all_audio_mutes(app);
     update_taskbar_and_tray(app, total_unread(app));
     let _ = app.emit_to(SIDEBAR_LABEL, "dnd-changed", enabled);
     Ok(enabled)
@@ -2071,14 +2140,23 @@ fn create_service_webview(
         e.to_string()
     })?;
 
+    let dnd_active = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|cfg| cfg.dnd)
+        .unwrap_or(false);
+
     #[cfg(target_os = "windows")]
     setup_webview_hooks(
         &webview,
         app.clone(),
         service.id.clone(),
         service.name.clone(),
-        service.audio_muted,
+        dnd_active || service.audio_muted,
     );
+    #[cfg(not(target_os = "windows"))]
+    let _ = dnd_active;
 
     let zoom = clamp_zoom(service.zoom);
     if (zoom - 1.0).abs() > f64::EPSILON {
@@ -2127,11 +2205,13 @@ fn set_language(
     language: String,
 ) -> Result<String, String> {
     let normalized = normalize_language(&language);
-    {
+    let (normalized, dnd) = {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
         cfg.language = normalized.clone();
         save_config(&cfg)?;
-    }
+        (normalized, cfg.dnd)
+    };
+    refresh_tray_menu(&app, dnd);
     let _ = app.emit_to(SIDEBAR_LABEL, "language-changed", normalized.clone());
     Ok(normalized)
 }
@@ -2713,29 +2793,53 @@ fn show_dnd_menu(app: AppHandle, state: State<'_, AppState>) -> Result<(), Strin
         .get_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "Main window not found".to_string())?;
     let dnd = state.config.lock().map(|c| c.dnd).unwrap_or(false);
+    let pt = is_pt_language(&app);
 
     let toggle_item = MenuItem::with_id(
         &app,
         "toggle-dnd",
-        if dnd {
-            "Disable Do Not Disturb"
-        } else {
-            "Enable Do Not Disturb"
+        match (pt, dnd) {
+            (true, true) => "Desativar Não perturbe",
+            (true, false) => "Ativar Não perturbe",
+            (false, true) => "Disable Do Not Disturb",
+            (false, false) => "Enable Do Not Disturb",
         },
         true,
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
-    let s30 = MenuItem::with_id(&app, "dnd-30", "Snooze 30 min", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let s60 = MenuItem::with_id(&app, "dnd-60", "Snooze 1 hour", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let s120 = MenuItem::with_id(&app, "dnd-120", "Snooze 2 hours", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
+    let s30 = MenuItem::with_id(
+        &app,
+        "dnd-30",
+        if pt { "Pausar 30 min" } else { "Snooze 30 min" },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let s60 = MenuItem::with_id(
+        &app,
+        "dnd-60",
+        if pt { "Pausar 1 hora" } else { "Snooze 1 hour" },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let s120 = MenuItem::with_id(
+        &app,
+        "dnd-120",
+        if pt { "Pausar 2 horas" } else { "Snooze 2 hours" },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
     let test_item = MenuItem::with_id(
         &app,
         "test-notification",
-        "Test notification",
+        if pt {
+            "Testar notificação"
+        } else {
+            "Test notification"
+        },
         true,
         None::<&str>,
     )
@@ -2772,10 +2876,11 @@ fn show_service_menu(
         })
         .unwrap_or(false);
 
+    let pt = is_pt_language(&app);
     let reload_item = MenuItem::with_id(
         &app,
         format!("ctx-reload:{service_id}"),
-        "Recarregar",
+        if pt { "Recarregar" } else { "Reload" },
         !is_hibernated,
         None::<&str>,
     )
@@ -2796,10 +2901,11 @@ fn show_service_menu(
     let audio_item = MenuItem::with_id(
         &app,
         format!("ctx-audio:{service_id}"),
-        if is_audio_muted {
-            "Unmute audio"
-        } else {
-            "Mute audio"
+        match (pt, is_audio_muted) {
+            (true, true) => "Ativar áudio",
+            (true, false) => "Silenciar áudio",
+            (false, true) => "Unmute audio",
+            (false, false) => "Mute audio",
         },
         true,
         None::<&str>,
@@ -2809,10 +2915,11 @@ fn show_service_menu(
     let mute_item = MenuItem::with_id(
         &app,
         format!("ctx-mute:{service_id}"),
-        if is_muted {
-            "Enable notifications"
-        } else {
-            "Mute notifications"
+        match (pt, is_muted) {
+            (true, true) => "Ativar notificações",
+            (true, false) => "Silenciar notificações",
+            (false, true) => "Enable notifications",
+            (false, false) => "Mute notifications",
         },
         true,
         None::<&str>,
@@ -2823,7 +2930,7 @@ fn show_service_menu(
         MenuItem::with_id(
             &app,
             format!("ctx-wake:{service_id}"),
-            "Reativar",
+            if pt { "Reativar" } else { "Wake" },
             true,
             None::<&str>,
         )
@@ -2831,7 +2938,7 @@ fn show_service_menu(
         MenuItem::with_id(
             &app,
             format!("ctx-hibernate:{service_id}"),
-            "Hibernar",
+            if pt { "Hibernar" } else { "Hibernate" },
             true,
             None::<&str>,
         )
@@ -2856,10 +2963,11 @@ fn show_service_menu(
     let split_item = MenuItem::with_id(
         &app,
         format!("ctx-split:{service_id}"),
-        if is_secondary {
-            "Fechar split"
-        } else {
-            "Abrir ao lado (Split)"
+        match (pt, is_secondary) {
+            (true, true) => "Fechar split",
+            (true, false) => "Abrir ao lado (Split)",
+            (false, true) => "Close split",
+            (false, false) => "Open side by side (Split)",
         },
         !is_active,
         None::<&str>,
@@ -2869,7 +2977,7 @@ fn show_service_menu(
     let remove_item = MenuItem::with_id(
         &app,
         format!("ctx-remove:{service_id}"),
-        "Remover",
+        if pt { "Remover" } else { "Remove" },
         true,
         None::<&str>,
     )

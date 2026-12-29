@@ -123,6 +123,12 @@ body {
   font-size: 17px;
 }
 
+.layout[data-layout="top"] .icon-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
 .layout[data-layout="top"] .badge {
   position: static;
   min-width: 16px;
@@ -232,6 +238,12 @@ body {
   height: 44px;
   border-radius: 12px;
   font-size: 20px;
+}
+
+.layout[data-layout="side"] .icon-btn svg {
+  width: 19px;
+  height: 19px;
+  display: block;
 }
 
 .layout[data-layout="side"] .cmd-btn {

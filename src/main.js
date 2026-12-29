@@ -8,6 +8,7 @@ let activeId = null;
 let secondaryId = null;
 let panelOpen = false;
 let panelMode = "settings"; // "add" | "activity" | "settings"
+let returnToSettings = false;
 let paletteOpen = false;
 let paletteIndex = 0;
 let paletteItems = [];
@@ -358,6 +359,7 @@ function startEdit(service) {
   document.getElementById("btn-cancel-edit").hidden = false;
   panelMode = "add";
   panelOpen = true;
+  returnToSettings = true;
   const details = document.querySelector(".advanced");
   if (details) details.open = true;
   hideError();
@@ -824,6 +826,16 @@ async function openPanel(mode = "settings", tab = activeTab) {
 
 async function closePanel() {
   if (services.length === 0) return;
+  if (panelMode === "add" && returnToSettings) {
+    returnToSettings = false;
+    resetFormMode();
+    panelMode = "settings";
+    activeTab = "apps";
+    hideError();
+    renderAll();
+    return;
+  }
+  returnToSettings = false;
   panelOpen = false;
   hideError();
   renderAll();
@@ -950,6 +962,7 @@ async function init() {
     if (panelOpen && panelMode === "add") {
       await closePanel();
     } else {
+      returnToSettings = false;
       resetFormMode();
       await openPanel("add");
     }
@@ -959,11 +972,13 @@ async function init() {
     if (panelOpen && panelMode === "settings") {
       await closePanel();
     } else {
+      returnToSettings = false;
       await openPanel("settings", activeTab);
     }
   });
 
   document.getElementById("btn-add-from-settings").addEventListener("click", async () => {
+    returnToSettings = true;
     resetFormMode();
     await openPanel("add");
   });
@@ -972,6 +987,11 @@ async function init() {
 
   document.getElementById("btn-cancel-edit").addEventListener("click", () => {
     resetFormMode();
+    if (returnToSettings) {
+      returnToSettings = false;
+      panelMode = "settings";
+      activeTab = "apps";
+    }
     hideError();
     renderAll();
   });
@@ -1278,11 +1298,17 @@ async function init() {
         });
         services = services.map((s) => (s.id === updated.id ? updated : s));
         resetFormMode();
+        if (returnToSettings) {
+          returnToSettings = false;
+          panelMode = "settings";
+          activeTab = "apps";
+        }
         renderAll();
       } else {
         const created = await invoke("add_service", { input });
         services.push(created);
         activeId = created.id;
+        returnToSettings = false;
         panelOpen = false;
         resetFormMode();
         renderAll();
