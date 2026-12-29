@@ -154,3 +154,51 @@ pub fn unique_service_id(name: &str, existing: &[ServiceConfig]) -> String {
         n += 1;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_service(id: &str) -> ServiceConfig {
+        ServiceConfig {
+            id: id.to_string(),
+            name: id.to_string(),
+            short_label: "TS".to_string(),
+            icon: None,
+            url: "https://example.com".to_string(),
+            allowed_hosts: vec!["example.com".to_string()],
+            user_agent: None,
+            hibernate_after_minutes: None,
+            notify_on_title_change: false,
+            muted: false,
+            hide_message_preview: false,
+            audio_muted: false,
+            show_badge: true,
+            open_links_inside: false,
+            isolated_session: false,
+            zoom: 1.0,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn unique_service_id_slugifies_and_deduplicates() {
+        assert_eq!(unique_service_id("Work WhatsApp!", &[]), "work-whatsapp");
+        assert_eq!(unique_service_id("   ", &[]), "app");
+
+        let existing = vec![dummy_service("whatsapp"), dummy_service("whatsapp-2")];
+        assert_eq!(unique_service_id("WhatsApp", &existing), "whatsapp-3");
+    }
+
+    #[test]
+    fn default_config_uses_expected_defaults() {
+        let cfg = AppConfig::default();
+        assert!(!cfg.dnd);
+        assert_eq!(cfg.layout, "top");
+        assert_eq!(cfg.language, "en");
+        assert_eq!(cfg.split_ratio, 0.5);
+        assert!(cfg.spellcheck_enabled);
+        assert!(cfg.vip_rules.is_empty());
+        assert!(cfg.services.is_empty());
+    }
+}

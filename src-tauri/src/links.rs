@@ -110,3 +110,61 @@ pub fn find_service_for_kind<'a>(
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_whatsapp_deep_and_web_links() {
+        assert_eq!(
+            resolve_deep_link("whatsapp://send?phone=5521999999999&text=Oi"),
+            Some((
+                TargetKind::WhatsApp,
+                "https://web.whatsapp.com/send/?phone=5521999999999&text=Oi".to_string()
+            ))
+        );
+        assert_eq!(
+            resolve_deep_link("https://wa.me/5521999999999?text=Oi"),
+            Some((
+                TargetKind::WhatsApp,
+                "https://web.whatsapp.com/send/?phone=5521999999999&text=Oi".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn resolves_telegram_slack_and_combox_wrapper() {
+        assert_eq!(
+            resolve_deep_link("https://t.me/comboxapp"),
+            Some((
+                TargetKind::Telegram,
+                "https://web.telegram.org/k/#@comboxapp".to_string()
+            ))
+        );
+        assert_eq!(
+            resolve_deep_link("tg://resolve?domain=comboxapp"),
+            Some((
+                TargetKind::Telegram,
+                "https://web.telegram.org/k/#@comboxapp".to_string()
+            ))
+        );
+        assert_eq!(
+            resolve_deep_link("slack://open"),
+            Some((TargetKind::Slack, "https://app.slack.com/client".to_string()))
+        );
+        assert_eq!(
+            resolve_deep_link("combox://open?url=https%3A%2F%2Fwa.me%2F5511999999999"),
+            Some((
+                TargetKind::WhatsApp,
+                "https://web.whatsapp.com/send/?phone=5511999999999".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn ignores_unrelated_urls() {
+        assert_eq!(resolve_deep_link("https://example.com/hello"), None);
+        assert_eq!(resolve_deep_link("not a url"), None);
+    }
+}

@@ -111,3 +111,40 @@ pub fn fetch_is_in_meeting(ics_url: &str) -> Result<bool, String> {
 
     Ok(is_event_active(&body, now_unix))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE_ICS: &str = "\
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+DTSTART:20261229T140000Z
+DTEND:20261229T150000Z
+SUMMARY:Standup
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261229T160000Z
+DTEND:20261229T170000Z
+STATUS:CANCELLED
+SUMMARY:Cancelled meeting
+END:VEVENT
+END:VCALENDAR";
+
+    #[test]
+    fn detects_active_and_ignores_cancelled_events() {
+        let during_standup = parse_ics_utc("20261229T143000Z").unwrap();
+        let after_standup = parse_ics_utc("20261229T150000Z").unwrap();
+        let during_cancelled = parse_ics_utc("20261229T163000Z").unwrap();
+
+        assert!(is_event_active(SAMPLE_ICS, during_standup));
+        assert!(!is_event_active(SAMPLE_ICS, after_standup));
+        assert!(!is_event_active(SAMPLE_ICS, during_cancelled));
+    }
+
+    #[test]
+    fn rejects_invalid_timestamps() {
+        assert_eq!(parse_ics_utc("20261229"), None);
+        assert_eq!(parse_ics_utc("20261229T140000"), None);
+    }
+}

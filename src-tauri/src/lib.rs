@@ -3034,3 +3034,47 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("erro ao executar o Combox");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_unread_counts_from_titles() {
+        assert_eq!(parse_unread_count("(3) WhatsApp"), 3);
+        assert_eq!(parse_unread_count("(99+) Telegram"), 99);
+        assert_eq!(parse_unread_count("[12] Slack"), 12);
+        assert_eq!(parse_unread_count("WhatsApp"), 0);
+    }
+
+    #[test]
+    fn clamps_zoom_and_split_ratio() {
+        assert_eq!(clamp_zoom(0.1), 0.5);
+        assert_eq!(clamp_zoom(3.5), 2.0);
+        assert_eq!(clamp_zoom(f64::NAN), 1.0);
+        assert_eq!(clamp_split_ratio(0.1), 0.25);
+        assert_eq!(clamp_split_ratio(0.9), 0.75);
+        assert_eq!(clamp_split_ratio(f64::NAN), 0.5);
+    }
+
+    #[test]
+    fn normalizes_language_and_layout() {
+        assert_eq!(normalize_language("pt-BR"), "pt-BR");
+        assert_eq!(normalize_language("es"), "es");
+        assert_eq!(normalize_language("   "), "en");
+        assert_eq!(normalize_language("bad/code"), "en");
+        assert_eq!(normalize_layout("side"), "side");
+        assert_eq!(normalize_layout("unknown"), "top");
+    }
+
+    #[test]
+    fn checks_allowed_hosts_and_short_labels() {
+        let hosts = vec!["whatsapp.com".to_string()];
+        let allowed = tauri::Url::parse("https://web.whatsapp.com").unwrap();
+        let blocked = tauri::Url::parse("https://evilwhatsapp.com").unwrap();
+        assert!(is_allowed_url(&allowed, &hosts));
+        assert!(!is_allowed_url(&blocked, &hosts));
+        assert_eq!(default_short_label("Work Slack"), "WS");
+        assert_eq!(default_short_label("   "), "AP");
+    }
+}

@@ -29,6 +29,12 @@ tasks:
     cmds:
       - cargo check
 
+  test:
+    desc: Run Rust unit tests
+    dir: "{{.TAURI_DIR}}"
+    cmds:
+      - cargo test --lib
+
   build:
     desc: Build release installer for the current OS
     dir: "{{.TAURI_DIR}}"
