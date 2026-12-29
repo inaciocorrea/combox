@@ -13,7 +13,7 @@ tasks:
     desc: Run Combox in development mode on the current OS
     dir: "{{.TAURI_DIR}}"
     cmds:
-      - cargo run
+      - mise exec -- cargo run
 
   dev:wsl:
     desc: Run on WSLg avoiding WebKitGTK DMA-BUF/EGL issues
@@ -21,60 +21,60 @@ tasks:
     env:
       WEBKIT_DISABLE_DMABUF_RENDERER: "1"
     cmds:
-      - cargo run
+      - mise exec -- cargo run
 
   check:
     desc: Check Rust compilation without building a release binary
     dir: "{{.TAURI_DIR}}"
     cmds:
-      - cargo check
+      - mise exec -- cargo check
 
   test:
     desc: Run Rust unit tests
     dir: "{{.TAURI_DIR}}"
     cmds:
-      - cargo test --lib
+      - mise exec -- cargo test --lib
 
   build:
     desc: Build release installer for the current OS
     dir: "{{.TAURI_DIR}}"
     cmds:
-      - cargo tauri build
+      - mise exec -- cargo tauri build
 
   build:release:
     desc: Build release binary only (no tauri-cli required)
     dir: "{{.TAURI_DIR}}"
     cmds:
-      - cargo build --release
+      - mise exec -- cargo build --release
 
   build:linux:
     desc: Build Linux packages (.deb / .AppImage) — must run on Linux
     platforms: [linux]
     dir: "{{.TAURI_DIR}}"
     cmds:
-      - cargo tauri build --bundles deb,appimage
+      - mise exec -- cargo tauri build --bundles deb,appimage
 
   build:windows:
     desc: Build Windows installers (.msi / .exe) — must run on Windows
     platforms: [windows]
     dir: "{{.TAURI_DIR}}"
     cmds:
-      - cargo tauri build --bundles msi,nsis
+      - mise exec -- cargo tauri build --bundles msi,nsis
 
   build:macos:
     desc: Build macOS packages (.dmg / .app) — must run on macOS
     platforms: [darwin]
     dir: "{{.TAURI_DIR}}"
     cmds:
-      - cargo tauri build --bundles dmg,app
+      - mise exec -- cargo tauri build --bundles dmg,app
 
   tools:tauri-cli:
     desc: Install tauri-cli v2 for multi-platform bundling
     cmds:
-      - cargo install tauri-cli --version "^2" --locked
+      - mise exec -- cargo install tauri-cli --version "^2" --locked
 
   clean:
     desc: Remove Rust build artifacts
     dir: "{{.TAURI_DIR}}"
     cmds:
-      - cargo clean
+      - mise exec -- cargo clean
