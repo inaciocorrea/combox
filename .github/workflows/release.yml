@@ -52,7 +52,7 @@ jobs:
           workspaces: "./src-tauri -> target"
 
       - name: Generate macOS icon (.icns)
-        if: matrix.platform == 'macos-latest'
+        if: matrix.platform == 'macos-14'
         run: |
           mkdir -p combox.iconset
           sips -z 16 16     src-tauri/icons/icon.png --out combox.iconset/icon_16x16.png
@@ -71,8 +71,11 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: ${{ matrix.args }}
+          includeUpdaterJson: true
           tagName: "v__VERSION__"
           releaseName: "Combox v__VERSION__"
           releaseBody: "Combox installers for Windows (.msi / .exe), Linux (.deb / .AppImage), and macOS (.dmg / .app)."
