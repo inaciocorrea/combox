@@ -51,6 +51,7 @@
 
           <nav id="panel-tabs" class="panel-tabs" aria-label="Settings sections">
             <button id="tab-apps" class="panel-tab active" type="button" data-tab="apps">Apps</button>
+            <button id="tab-activity" class="panel-tab" type="button" data-tab="activity">Activity</button>
             <button id="tab-general" class="panel-tab" type="button" data-tab="general">General</button>
             <button id="tab-system" class="panel-tab" type="button" data-tab="system">System</button>
           </nav>
@@ -152,6 +153,14 @@
                 </div>
               </form>
             </section>
+          </div>
+
+          <!-- Tab: Activity -->
+          <div id="pane-activity" class="tab-pane" hidden>
+            <div class="activity-header">
+              <button id="btn-clear-activity" class="secondary-btn" type="button">Clear</button>
+            </div>
+            <div id="activity-list" class="activity-list"></div>
           </div>
 
           <!-- Tab: General -->

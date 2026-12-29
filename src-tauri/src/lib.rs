@@ -29,6 +29,7 @@ const TOP_BAR_HEIGHT: f64 = 42.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const SIDEBAR_LABEL: &str = "sidebar";
 const TRAY_ID: &str = "main-tray";
+const MAX_NOTIFICATION_HISTORY: usize = 50;
 
 #[cfg(target_os = "windows")]
 const WEBVIEW2_NOTIF_BRIDGE_JS: &str = r#"
@@ -118,6 +119,15 @@ const WEBVIEW2_NOTIF_BRIDGE_JS: &str = r#"
 })();
 "#;
 
+#[derive(Clone, serde::Serialize)]
+struct NotificationRecord {
+    service_id: String,
+    service_name: String,
+    title: String,
+    body: String,
+    timestamp: u64,
+}
+
 struct AppState {
     config: Mutex<AppConfig>,
     active_service: Mutex<Option<String>>,
@@ -128,6 +138,7 @@ struct AppState {
     last_active: Mutex<HashMap<String, Instant>>,
     dnd_set_by_calendar: Mutex<bool>,
     dnd_until: Mutex<Option<Instant>>,
+    notification_history: Mutex<VecDeque<NotificationRecord>>,
     notification_targets: Mutex<HashMap<i32, String>>,
     #[cfg(not(target_os = "windows"))]
     next_notification_id: Mutex<i32>,
@@ -805,6 +816,46 @@ fn apply_visibility(app: &AppHandle) {
     }
 }
 
+fn record_notification(app: &AppHandle, service_id: &str, title: &str, body: &str) {
+    let service_name = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .ok()
+        .and_then(|cfg| {
+            cfg.services
+                .iter()
+                .find(|s| s.id == service_id)
+                .map(|s| s.name.clone())
+        })
+        .unwrap_or_else(|| service_id.to_string());
+
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let snapshot = {
+        let state = app.state::<AppState>();
+        let Ok(mut history) = state.notification_history.lock() else {
+            return;
+        };
+        history.push_front(NotificationRecord {
+            service_id: service_id.to_string(),
+            service_name,
+            title: title.to_string(),
+            body: body.to_string(),
+            timestamp,
+        });
+        while history.len() > MAX_NOTIFICATION_HISTORY {
+            history.pop_back();
+        }
+        history.iter().cloned().collect::<Vec<_>>()
+    };
+
+    let _ = app.emit_to(SIDEBAR_LABEL, "notification-history-updated", snapshot);
+}
+
 fn send_service_notification(
     app: &AppHandle,
     service_id: &str,
@@ -812,6 +863,7 @@ fn send_service_notification(
     body: String,
     icon_path: Option<String>,
 ) -> Result<(), String> {
+    record_notification(app, service_id, &title, &body);
     #[cfg(target_os = "windows")]
     {
         use std::path::Path;
@@ -1342,6 +1394,35 @@ fn set_spellcheck_settings(
         enabled,
         language: trimmed,
     })
+}
+
+#[tauri::command]
+fn get_notification_history(state: State<'_, AppState>) -> Result<Vec<NotificationRecord>, String> {
+    Ok(state
+        .notification_history
+        .lock()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .cloned()
+        .collect())
+}
+
+#[tauri::command]
+fn clear_notification_history(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .notification_history
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clear();
+    let _ = app.emit_to(
+        SIDEBAR_LABEL,
+        "notification-history-updated",
+        Vec::<NotificationRecord>::new(),
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -2815,6 +2896,7 @@ pub fn run() {
             last_active: Mutex::new(initial_last_active),
             dnd_set_by_calendar: Mutex::new(false),
             dnd_until: Mutex::new(None),
+            notification_history: Mutex::new(VecDeque::new()),
             notification_targets: Mutex::new(HashMap::new()),
             #[cfg(not(target_os = "windows"))]
             next_notification_id: Mutex::new(1),
@@ -2849,6 +2931,8 @@ pub fn run() {
             set_spellcheck_settings,
             get_vip_rules,
             set_vip_rules,
+            get_notification_history,
+            clear_notification_history,
             get_memory_stats,
             set_panel_mode,
             switch_service,

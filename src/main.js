@@ -21,6 +21,7 @@ let splitRatio = 0.5;
 let autostartEnabled = false;
 const unreadCounts = new Map();
 const hibernatedIds = new Set();
+let notificationHistory = [];
 
 function availableLanguages() {
   return Object.keys(window.COMBOX_I18N || { en: {} });
@@ -58,8 +59,10 @@ function applyStaticTranslations() {
   document.getElementById("btn-add").title = t("addTitle");
   document.getElementById("btn-reload").title = t("reloadTitle");
   document.getElementById("tab-apps").textContent = t("tabApps");
+  document.getElementById("tab-activity").textContent = t("tabActivity");
   document.getElementById("tab-general").textContent = t("tabGeneral");
   document.getElementById("tab-system").textContent = t("tabSystem");
+  document.getElementById("btn-clear-activity").textContent = t("activityClear");
   document.getElementById("card-layout-title").textContent = t("cardLayoutTitle");
   document.getElementById("card-layout-desc").textContent = t("cardLayoutDesc");
   document.getElementById("btn-layout-top").textContent = t("layoutOptionTop");
@@ -511,6 +514,61 @@ function renderLayoutButton() {
   document.getElementById("btn-layout-side").classList.toggle("active", currentLayout === "side");
 }
 
+function renderActivityList() {
+  const list = document.getElementById("activity-list");
+  list.innerHTML = "";
+
+  if (notificationHistory.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "palette-empty";
+    empty.textContent = t("activityEmpty");
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const item of notificationHistory) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "activity-item";
+
+    const top = document.createElement("div");
+    top.className = "activity-top";
+
+    const svc = document.createElement("span");
+    svc.className = "activity-service";
+    svc.textContent = item.service_name;
+
+    const time = document.createElement("span");
+    time.className = "activity-time";
+    const dt = new Date(item.timestamp * 1000);
+    time.textContent = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+    top.appendChild(svc);
+    top.appendChild(time);
+
+    const title = document.createElement("div");
+    title.className = "activity-title";
+    title.textContent = item.title;
+
+    const body = document.createElement("div");
+    body.className = "activity-body";
+    body.textContent = item.body;
+
+    btn.appendChild(top);
+    btn.appendChild(title);
+    if (item.body) btn.appendChild(body);
+
+    btn.addEventListener("click", async () => {
+      activeId = item.service_id;
+      panelOpen = false;
+      renderAll();
+      await invoke("switch_service", { serviceId: item.service_id });
+    });
+
+    list.appendChild(btn);
+  }
+}
+
 function renderPanel() {
   const panel = document.getElementById("panel");
   panel.hidden = !panelOpen;
@@ -520,7 +578,7 @@ function renderPanel() {
   document.getElementById("panel-tabs").hidden = isEmpty;
   if (isEmpty) activeTab = "apps";
 
-  for (const name of ["apps", "general", "system"]) {
+  for (const name of ["apps", "activity", "general", "system"]) {
     document.getElementById(`tab-${name}`).classList.toggle("active", activeTab === name);
     document.getElementById(`pane-${name}`).hidden = activeTab !== name;
   }
@@ -530,6 +588,9 @@ function renderPanel() {
   if (isEmpty) {
     title = t("welcomeTitle");
     subtitle = t("welcomeSubtitle");
+  } else if (activeTab === "activity") {
+    title = t("settingsActivityTitle");
+    subtitle = t("settingsActivitySubtitle");
   } else if (activeTab === "general") {
     title = t("settingsGeneralTitle");
     subtitle = t("settingsGeneralSubtitle");
@@ -549,6 +610,7 @@ function renderPanel() {
   renderDndButton();
   renderPresets();
   renderInstalledList();
+  renderActivityList();
 }
 
 function buildPaletteItems(query) {
@@ -757,6 +819,7 @@ async function init() {
   document.getElementById("input-vip-rules").value = Array.isArray(vipRules)
     ? vipRules.join(", ")
     : "";
+  notificationHistory = await invoke("get_notification_history").catch(() => []);
   secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
@@ -807,6 +870,11 @@ async function init() {
     panelOpen = false;
     paletteOpen = false;
     renderAll();
+  });
+
+  await listen("notification-history-updated", (event) => {
+    notificationHistory = Array.isArray(event.payload) ? event.payload : [];
+    renderActivityList();
   });
 
   await listen("service-hibernated", (event) => {
@@ -921,6 +989,12 @@ async function init() {
     } catch (err) {
       showError(typeof err === "string" ? err : t("errorSave"));
     }
+  });
+
+  document.getElementById("btn-clear-activity").addEventListener("click", async () => {
+    await invoke("clear_notification_history");
+    notificationHistory = [];
+    renderActivityList();
   });
 
   document.getElementById("btn-refresh-mem").addEventListener("click", refreshMemoryStats);
