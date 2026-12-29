@@ -295,6 +295,24 @@ fn should_hide_message_preview(app: &AppHandle, service_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn matches_vip_rule(app: &AppHandle, title: &str, body: &str) -> bool {
+    let rules = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|cfg| cfg.vip_rules.clone())
+        .unwrap_or_default();
+    if rules.is_empty() {
+        return false;
+    }
+    let title_lower = title.to_lowercase();
+    let body_lower = body.to_lowercase();
+    rules.iter().any(|rule| {
+        let needle = rule.trim().to_lowercase();
+        !needle.is_empty() && (title_lower.contains(&needle) || body_lower.contains(&needle))
+    })
+}
+
 fn is_notifications_suppressed(app: &AppHandle, service_id: &str) -> bool {
     let state = app.state::<AppState>();
     let Ok(cfg) = state.config.lock() else {
@@ -1327,6 +1345,24 @@ fn set_spellcheck_settings(
 }
 
 #[tauri::command]
+fn get_vip_rules(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    Ok(state.config.lock().map_err(|e| e.to_string())?.vip_rules.clone())
+}
+
+#[tauri::command]
+fn set_vip_rules(state: State<'_, AppState>, rules: Vec<String>) -> Result<Vec<String>, String> {
+    let cleaned: Vec<String> = rules
+        .into_iter()
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
+        .collect();
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    cfg.vip_rules = cleaned.clone();
+    save_config(&cfg)?;
+    Ok(cleaned)
+}
+
+#[tauri::command]
 fn get_calendar_settings(state: State<'_, AppState>) -> Result<CalendarSettings, String> {
     let cfg = state.config.lock().map_err(|e| e.to_string())?;
     Ok(CalendarSettings {
@@ -1643,16 +1679,23 @@ fn setup_webview_hooks(
                 if msg_type != Some("combox-notification") {
                     return Ok(());
                 }
-                if is_notifications_suppressed(&app, &service_id) {
-                    return Ok(());
-                }
-
                 let raw_title = value
                     .get("title")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .trim()
                     .to_string();
+                let raw_body = value
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+
+                let is_vip = matches_vip_rule(&app, &raw_title, &raw_body);
+                if is_notifications_suppressed(&app, &service_id) && !is_vip {
+                    return Ok(());
+                }
+
                 let display_title = if raw_title.is_empty() {
                     service_name.clone()
                 } else {
@@ -1663,11 +1706,7 @@ fn setup_webview_hooks(
                 let body = if hide_preview {
                     "New message".to_string()
                 } else {
-                    value
-                        .get("body")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string()
+                    raw_body
                 };
                 let icon_uri = if hide_preview {
                     None
@@ -2808,6 +2847,8 @@ pub fn run() {
             set_calendar_settings,
             get_spellcheck_settings,
             set_spellcheck_settings,
+            get_vip_rules,
+            set_vip_rules,
             get_memory_stats,
             set_panel_mode,
             switch_service,

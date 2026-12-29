@@ -73,6 +73,8 @@ pub struct AppConfig {
     pub spellcheck_enabled: bool,
     #[serde(default)]
     pub spellcheck_language: Option<String>,
+    #[serde(default)]
+    pub vip_rules: Vec<String>,
     pub services: Vec<ServiceConfig>,
 }
 
@@ -87,6 +89,7 @@ impl Default for AppConfig {
             calendar_auto_dnd: false,
             spellcheck_enabled: true,
             spellcheck_language: None,
+            vip_rules: Vec::new(),
             services: Vec::new(),
         }
     }

@@ -84,6 +84,10 @@ function applyStaticTranslations() {
   document.getElementById("spellcheck-enable-label").textContent = t("spellcheckEnable");
   document.getElementById("input-spellcheck-lang").placeholder = t("spellcheckPlaceholder");
   document.getElementById("btn-save-spellcheck").textContent = t("calendarSave");
+  document.getElementById("card-vip-title").textContent = t("cardVipTitle");
+  document.getElementById("card-vip-desc").textContent = t("cardVipDesc");
+  document.getElementById("input-vip-rules").placeholder = t("vipPlaceholder");
+  document.getElementById("btn-save-vip").textContent = t("calendarSave");
   document.getElementById("card-updates-title").textContent = t("cardUpdatesTitle");
   document.getElementById("card-updates-desc").textContent = t("cardUpdatesDesc");
   document.getElementById("card-shortcuts-title").textContent = t("cardShortcutsTitle");
@@ -749,6 +753,10 @@ async function init() {
   }));
   document.getElementById("input-spellcheck-enabled").checked = scSettings.enabled !== false;
   document.getElementById("input-spellcheck-lang").value = scSettings.language || "";
+  const vipRules = await invoke("get_vip_rules").catch(() => []);
+  document.getElementById("input-vip-rules").value = Array.isArray(vipRules)
+    ? vipRules.join(", ")
+    : "";
   secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
   panelOpen = services.length === 0;
@@ -893,6 +901,23 @@ async function init() {
         language: document.getElementById("input-spellcheck-lang").value.trim(),
       });
       setStatus(t("spellcheckSaved"));
+    } catch (err) {
+      showError(typeof err === "string" ? err : t("errorSave"));
+    }
+  });
+
+  document.getElementById("btn-save-vip").addEventListener("click", async () => {
+    hideError();
+    setStatus("");
+    const raw = document.getElementById("input-vip-rules").value;
+    const rules = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      const saved = await invoke("set_vip_rules", { rules });
+      document.getElementById("input-vip-rules").value = saved.join(", ");
+      setStatus(t("vipSaved"));
     } catch (err) {
       showError(typeof err === "string" ? err : t("errorSave"));
     }
