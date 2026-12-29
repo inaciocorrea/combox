@@ -19,7 +19,7 @@ jobs:
             args: "--bundles deb,appimage"
           - platform: windows-latest
             args: "--bundles msi,nsis"
-          - platform: macos-14
+          - platform: macos-15
             args: "--bundles dmg,app"
 
     runs-on: ${{ matrix.platform }}
@@ -52,7 +52,7 @@ jobs:
           workspaces: "./src-tauri -> target"
 
       - name: Generate macOS icon (.icns)
-        if: matrix.platform == 'macos-14'
+        if: matrix.platform == 'macos-15'
         run: |
           mkdir -p combox.iconset
           sips -z 16 16     src-tauri/icons/icon.png --out combox.iconset/icon_16x16.png
