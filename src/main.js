@@ -282,7 +282,9 @@ function renderSidebar() {
   dndQuick.classList.toggle("dnd-active", dndEnabled);
   document.getElementById("btn-add").classList.toggle("active", panelOpen && panelMode === "add");
   document.getElementById("btn-settings").classList.toggle("active", panelOpen && panelMode === "settings");
-  document.getElementById("btn-reload").hidden = services.length === 0 || panelOpen;
+  const reloadBtn = document.getElementById("btn-reload");
+  reloadBtn.hidden = services.length === 0;
+  reloadBtn.disabled = panelOpen || !activeId;
 }
 
 function renderPresets() {

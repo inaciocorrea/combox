@@ -308,6 +308,15 @@ body {
   color: var(--muted);
 }
 
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.icon-btn:disabled:hover {
+  background: transparent;
+}
+
 .icon-btn.active {
   color: var(--text);
   background: var(--bg-active);
