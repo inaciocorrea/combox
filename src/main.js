@@ -25,6 +25,7 @@ let splitRatio = 0.5;
 let autostartEnabled = false;
 const unreadCounts = new Map();
 const hibernatedIds = new Set();
+const lastActiveByWorkspace = new Map();
 let notificationHistory = [];
 
 function availableLanguages() {
@@ -107,6 +108,7 @@ function applyStaticTranslations() {
   document.getElementById("sc-switch").textContent = t("shortcutSwitch");
   document.getElementById("sc-reload").textContent = t("shortcutReload");
   document.getElementById("sc-zoom").textContent = t("shortcutZoom");
+  document.getElementById("sc-workspace").textContent = t("shortcutWorkspace");
   document.getElementById("sc-close").textContent = t("shortcutClose");
   document.getElementById("group-notifications").textContent = t("groupNotifications");
   document.getElementById("group-privacy-perf").textContent = t("groupPrivacyPerf");
@@ -282,6 +284,35 @@ function renderWorkspaceColorPicker() {
   }
 }
 
+async function switchWorkspace(nextWsId) {
+  if (activeId) {
+    lastActiveByWorkspace.set(activeWorkspaceId || "__all__", activeId);
+  }
+  activeWorkspaceId = await invoke("set_active_workspace", { workspaceId: nextWsId });
+  const visible = activeWorkspaceId
+    ? services.filter((s) => s.workspace === activeWorkspaceId)
+    : services;
+
+  if (visible.length > 0 && !visible.some((s) => s.id === activeId)) {
+    const remembered = lastActiveByWorkspace.get(activeWorkspaceId || "__all__");
+    const target = visible.find((s) => s.id === remembered) || visible[0];
+    activeId = target.id;
+    panelOpen = false;
+    renderAll();
+    await invoke("switch_service", { serviceId: target.id });
+    return;
+  }
+  renderAll();
+}
+
+async function cycleWorkspace(delta) {
+  if (workspaces.length === 0) return;
+  const order = [null, ...workspaces.map((w) => w.id)];
+  const idx = order.indexOf(activeWorkspaceId);
+  const nextIdx = (idx + delta + order.length) % order.length;
+  await switchWorkspace(order[nextIdx]);
+}
+
 function renderWorkspaceBar() {
   const bar = document.getElementById("workspace-bar");
   if (!bar) return;
@@ -305,8 +336,7 @@ function renderWorkspaceBar() {
     allBtn.textContent = t("workspaceAll");
   }
   allBtn.addEventListener("click", async () => {
-    activeWorkspaceId = await invoke("set_active_workspace", { workspaceId: null });
-    renderAll();
+    await switchWorkspace(null);
   });
   bar.appendChild(allBtn);
 
@@ -346,8 +376,7 @@ function renderWorkspaceBar() {
     }
 
     btn.addEventListener("click", async () => {
-      activeWorkspaceId = await invoke("set_active_workspace", { workspaceId: ws.id });
-      renderAll();
+      await switchWorkspace(ws.id);
     });
     bar.appendChild(btn);
   }
@@ -1542,6 +1571,24 @@ async function init() {
       secondaryId = await invoke("toggle_split");
       panelOpen = false;
       renderAll();
+      return;
+    }
+
+    if (event.key === "Tab" && workspaces.length > 0) {
+      event.preventDefault();
+      await cycleWorkspace(event.shiftKey ? -1 : 1);
+      return;
+    }
+
+    if (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowRight") && workspaces.length > 0) {
+      event.preventDefault();
+      await cycleWorkspace(1);
+      return;
+    }
+
+    if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowLeft") && workspaces.length > 0) {
+      event.preventDefault();
+      await cycleWorkspace(-1);
       return;
     }
 
