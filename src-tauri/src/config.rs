@@ -59,6 +59,10 @@ pub struct WorkspaceConfig {
     pub name: String,
     #[serde(default = "default_workspace_color")]
     pub color: String,
+    #[serde(default)]
+    pub short_label: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 fn default_layout() -> String {
@@ -236,6 +240,8 @@ mod tests {
             id: "work".to_string(),
             name: "Work".to_string(),
             color: "#4f8cff".to_string(),
+            short_label: None,
+            icon: None,
         }];
         assert_eq!(unique_workspace_id("Work", &existing), "work-2");
     }

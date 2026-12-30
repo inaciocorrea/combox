@@ -2546,6 +2546,8 @@ fn add_workspace(
     state: State<'_, AppState>,
     name: String,
     color: Option<String>,
+    short_label: Option<String>,
+    icon: Option<String>,
 ) -> Result<WorkspaceConfig, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -2555,10 +2557,22 @@ fn add_workspace(
         .map(|c| c.trim().to_string())
         .filter(|c| c.starts_with('#') && (c.len() == 7 || c.len() == 4))
         .unwrap_or_else(|| "#4f8cff".to_string());
+    let short_label = short_label
+        .map(|s| s.trim().chars().take(2).collect::<String>().to_uppercase())
+        .filter(|s| !s.is_empty());
+    let icon = icon
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let (ws, list) = {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
         let id = unique_workspace_id(&name, &cfg.workspaces);
-        let ws = WorkspaceConfig { id, name, color };
+        let ws = WorkspaceConfig {
+            id,
+            name,
+            color,
+            short_label,
+            icon,
+        };
         cfg.workspaces.push(ws.clone());
         save_config(&cfg)?;
         (ws, cfg.workspaces.clone())
