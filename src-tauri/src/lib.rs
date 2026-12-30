@@ -37,7 +37,38 @@ const WEBVIEW2_NOTIF_BRIDGE_JS: &str = r#"
   if (window.__comboxWebMsgNotif) return;
   window.__comboxWebMsgNotif = true;
 
-  function postNotif(title, options) {
+  const comboxNotifs = new Map();
+  let comboxNotifSeq = 0;
+
+  window.__comboxTriggerNotification = function (id) {
+    try {
+      const n = comboxNotifs.get(Number(id));
+      if (!n) return false;
+      if (typeof n.onclick === "function") {
+        n.onclick(new Event("click"));
+        return true;
+      }
+      if (typeof n.dispatchEvent === "function") {
+        n.dispatchEvent(new Event("click"));
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  };
+
+  function trackNotif(instance) {
+    const id = ++comboxNotifSeq;
+    if (instance) {
+      comboxNotifs.set(id, instance);
+      if (comboxNotifs.size > 50) {
+        const oldest = comboxNotifs.keys().next().value;
+        comboxNotifs.delete(oldest);
+      }
+    }
+    return id;
+  }
+
+  function postNotif(title, options, notifId) {
     try {
       if (!window.chrome || !window.chrome.webview || !window.chrome.webview.postMessage) return;
       const body = (options && options.body) ? String(options.body) : "";
@@ -48,6 +79,7 @@ const WEBVIEW2_NOTIF_BRIDGE_JS: &str = r#"
           title: String(title || ""),
           body,
           icon: resolvedIcon || "",
+          notif_id: typeof notifId === "number" ? notifId : null,
         }));
       };
       if (icon && icon.startsWith("blob:")) {
@@ -69,12 +101,15 @@ const WEBVIEW2_NOTIF_BRIDGE_JS: &str = r#"
   if (typeof window.Notification === "function") {
     const NativeNotification = window.Notification;
     function ComboxNotification(title, options) {
-      postNotif(title, options);
+      let instance;
       try {
-        return new NativeNotification(title, options);
+        instance = new NativeNotification(title, options);
       } catch (_) {
-        return { close() {}, onclick: null, onerror: null, onshow: null, onclose: null };
+        instance = { close() {}, onclick: null, onerror: null, onshow: null, onclose: null };
       }
+      const id = trackNotif(instance);
+      postNotif(title, options, id);
+      return instance;
     }
     Object.defineProperty(ComboxNotification, "permission", {
       get: () => NativeNotification.permission,
@@ -126,6 +161,8 @@ struct NotificationRecord {
     title: String,
     body: String,
     timestamp: u64,
+    #[serde(default)]
+    notif_id: Option<u64>,
 }
 
 struct AppState {
@@ -885,7 +922,26 @@ fn apply_visibility(app: &AppHandle) {
     }
 }
 
-fn record_notification(app: &AppHandle, service_id: &str, title: &str, body: &str) {
+fn eval_notification_click(app: &AppHandle, service_id: &str, notif_id: Option<u64>) {
+    let Some(id) = notif_id else {
+        return;
+    };
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        if let Some(wv) = window.get_webview(&service_label(service_id)) {
+            let _ = wv.eval(&format!(
+                "window.__comboxTriggerNotification && window.__comboxTriggerNotification({id});"
+            ));
+        }
+    }
+}
+
+fn record_notification(
+    app: &AppHandle,
+    service_id: &str,
+    title: &str,
+    body: &str,
+    notif_id: Option<u64>,
+) {
     let service_name = app
         .state::<AppState>()
         .config
@@ -915,6 +971,7 @@ fn record_notification(app: &AppHandle, service_id: &str, title: &str, body: &st
             title: title.to_string(),
             body: body.to_string(),
             timestamp,
+            notif_id,
         });
         while history.len() > MAX_NOTIFICATION_HISTORY {
             history.pop_back();
@@ -932,7 +989,18 @@ fn send_service_notification(
     body: String,
     icon_path: Option<String>,
 ) -> Result<(), String> {
-    record_notification(app, service_id, &title, &body);
+    send_service_notification_with_id(app, service_id, title, body, icon_path, None)
+}
+
+fn send_service_notification_with_id(
+    app: &AppHandle,
+    service_id: &str,
+    title: String,
+    body: String,
+    icon_path: Option<String>,
+    notif_id: Option<u64>,
+) -> Result<(), String> {
+    record_notification(app, service_id, &title, &body, notif_id);
     #[cfg(target_os = "windows")]
     {
         use std::path::Path;
@@ -961,7 +1029,8 @@ fn send_service_notification(
                 tauri::async_runtime::spawn(async move {
                     show_main_window(&app_clone);
                     if perform_switch(&app_clone, &svc_id).is_ok() {
-                        let _ = app_clone.emit_to(SIDEBAR_LABEL, "service-activated", svc_id);
+                        let _ = app_clone.emit_to(SIDEBAR_LABEL, "service-activated", svc_id.clone());
+                        eval_notification_click(&app_clone, &svc_id, notif_id);
                     }
                 });
                 Ok(())
@@ -1466,6 +1535,17 @@ fn set_spellcheck_settings(
 }
 
 #[tauri::command]
+async fn trigger_notification_click(
+    app: AppHandle,
+    service_id: String,
+    notif_id: Option<u64>,
+) -> Result<(), String> {
+    perform_switch(&app, &service_id)?;
+    eval_notification_click(&app, &service_id, notif_id);
+    Ok(())
+}
+
+#[tauri::command]
 fn get_notification_history(state: State<'_, AppState>) -> Result<Vec<NotificationRecord>, String> {
     Ok(state
         .notification_history
@@ -1867,6 +1947,7 @@ fn setup_webview_hooks(
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
                 };
+                let notif_id = value.get("notif_id").and_then(|v| v.as_u64());
 
                 let app_bg = app.clone();
                 let svc_id_bg = service_id.clone();
@@ -1883,12 +1964,13 @@ fn setup_webview_hooks(
                         "[combox] notif({svc_id_bg}): icon_scheme={icon_scheme}, cached={}",
                         local_icon.is_some()
                     );
-                    if let Err(e) = send_service_notification(
+                    if let Err(e) = send_service_notification_with_id(
                         &app_bg,
                         &svc_id_bg,
                         display_title,
                         body,
                         local_icon,
+                        notif_id,
                     ) {
                         eprintln!("[combox] notification error: {e}");
                     }
@@ -3080,6 +3162,7 @@ pub fn run() {
             set_vip_rules,
             get_notification_history,
             clear_notification_history,
+            trigger_notification_click,
             get_memory_stats,
             set_panel_mode,
             switch_service,

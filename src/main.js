@@ -578,7 +578,10 @@ function renderActivityList() {
       activeId = item.service_id;
       panelOpen = false;
       renderAll();
-      await invoke("switch_service", { serviceId: item.service_id });
+      await invoke("trigger_notification_click", {
+        serviceId: item.service_id,
+        notifId: item.notif_id ?? null,
+      });
     });
 
     list.appendChild(btn);
