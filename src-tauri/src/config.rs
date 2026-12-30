@@ -75,6 +75,8 @@ pub struct AppConfig {
     pub spellcheck_language: Option<String>,
     #[serde(default)]
     pub vip_rules: Vec<String>,
+    #[serde(default)]
+    pub dnd_schedule: crate::dnd_schedule::DndSchedule,
     pub services: Vec<ServiceConfig>,
 }
 
@@ -90,6 +92,7 @@ impl Default for AppConfig {
             spellcheck_enabled: true,
             spellcheck_language: None,
             vip_rules: Vec::new(),
+            dnd_schedule: crate::dnd_schedule::DndSchedule::default(),
             services: Vec::new(),
         }
     }
@@ -199,6 +202,7 @@ mod tests {
         assert_eq!(cfg.split_ratio, 0.5);
         assert!(cfg.spellcheck_enabled);
         assert!(cfg.vip_rules.is_empty());
+        assert!(!cfg.dnd_schedule.enabled);
         assert!(cfg.services.is_empty());
     }
 }

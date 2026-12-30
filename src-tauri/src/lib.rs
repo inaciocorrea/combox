@@ -1,5 +1,6 @@
 mod calendar;
 mod config;
+mod dnd_schedule;
 mod links;
 #[cfg(target_os = "windows")]
 mod notif_icon;
@@ -137,6 +138,7 @@ struct AppState {
     hibernated: Mutex<HashSet<String>>,
     last_active: Mutex<HashMap<String, Instant>>,
     dnd_set_by_calendar: Mutex<bool>,
+    dnd_set_by_schedule: Mutex<bool>,
     dnd_until: Mutex<Option<Instant>>,
     notification_history: Mutex<VecDeque<NotificationRecord>>,
     notification_targets: Mutex<HashMap<i32, String>>,
@@ -1510,6 +1512,76 @@ fn set_vip_rules(state: State<'_, AppState>, rules: Vec<String>) -> Result<Vec<S
     cfg.vip_rules = cleaned.clone();
     save_config(&cfg)?;
     Ok(cleaned)
+}
+
+fn apply_dnd_schedule_once(app: &AppHandle) {
+    let schedule = {
+        let state = app.state::<AppState>();
+        match state.config.lock() {
+            Ok(cfg) => cfg.dnd_schedule.clone(),
+            Err(_) => return,
+        }
+    };
+
+    let should_be_active = if schedule.enabled {
+        dnd_schedule::current_local_weekday_and_minutes()
+            .map(|(day, mins)| dnd_schedule::is_schedule_active_at(&schedule, day, mins))
+            .unwrap_or(false)
+    } else {
+        false
+    };
+
+    let (current_dnd, set_by_sched) = {
+        let state = app.state::<AppState>();
+        let dnd = state.config.lock().map(|c| c.dnd).unwrap_or(false);
+        let by_sched = state
+            .dnd_set_by_schedule
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false);
+        (dnd, by_sched)
+    };
+
+    if should_be_active && !current_dnd {
+        if let Ok(mut by_sched) = app.state::<AppState>().dnd_set_by_schedule.lock() {
+            *by_sched = true;
+        }
+        let _ = set_dnd_state(app, true);
+    } else if !should_be_active && set_by_sched {
+        if let Ok(mut by_sched) = app.state::<AppState>().dnd_set_by_schedule.lock() {
+            *by_sched = false;
+        }
+        let _ = set_dnd_state(app, false);
+    }
+}
+
+fn spawn_dnd_schedule_loop(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        apply_dnd_schedule_once(&app);
+        std::thread::sleep(Duration::from_secs(60));
+    });
+}
+
+#[tauri::command]
+fn get_dnd_schedule(state: State<'_, AppState>) -> Result<dnd_schedule::DndSchedule, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    Ok(cfg.dnd_schedule.clone())
+}
+
+#[tauri::command]
+fn set_dnd_schedule(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    schedule: dnd_schedule::DndSchedule,
+) -> Result<dnd_schedule::DndSchedule, String> {
+    let normalized = dnd_schedule::normalize_schedule(schedule)?;
+    {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.dnd_schedule = normalized.clone();
+        save_config(&cfg)?;
+    }
+    apply_dnd_schedule_once(&app);
+    Ok(normalized)
 }
 
 #[tauri::command]
@@ -3042,6 +3114,7 @@ pub fn run() {
             hibernated: Mutex::new(HashSet::new()),
             last_active: Mutex::new(initial_last_active),
             dnd_set_by_calendar: Mutex::new(false),
+            dnd_set_by_schedule: Mutex::new(false),
             dnd_until: Mutex::new(None),
             notification_history: Mutex::new(VecDeque::new()),
             notification_targets: Mutex::new(HashMap::new()),
@@ -3074,6 +3147,8 @@ pub fn run() {
             set_autostart,
             get_calendar_settings,
             set_calendar_settings,
+            get_dnd_schedule,
+            set_dnd_schedule,
             get_spellcheck_settings,
             set_spellcheck_settings,
             get_vip_rules,
@@ -3138,6 +3213,7 @@ pub fn run() {
 
             spawn_auto_hibernate_loop(app.handle().clone());
             spawn_calendar_dnd_loop(app.handle().clone());
+            spawn_dnd_schedule_loop(app.handle().clone());
             spawn_dnd_snooze_loop(app.handle().clone());
 
             let app_for_notif = app.handle().clone();

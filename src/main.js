@@ -24,6 +24,7 @@ let autostartEnabled = false;
 const unreadCounts = new Map();
 const hibernatedIds = new Set();
 let notificationHistory = [];
+let scheduleDays = [0, 1, 2, 3, 4, 5, 6];
 
 function availableLanguages() {
   return Object.keys(window.COMBOX_I18N || { en: {} });
@@ -94,6 +95,13 @@ function applyStaticTranslations() {
   document.getElementById("input-spellcheck-lang").placeholder = t("spellcheckPlaceholder");
   document.getElementById("btn-save-spellcheck").textContent = t("calendarSave");
   document.getElementById("card-vip-title").textContent = t("cardVipTitle");
+  document.getElementById("card-schedule-title").textContent = t("cardScheduleTitle");
+  document.getElementById("card-schedule-desc").textContent = t("cardScheduleDesc");
+  document.getElementById("schedule-enable-label").textContent = t("scheduleEnable");
+  document.getElementById("schedule-start-label").textContent = t("scheduleStart");
+  document.getElementById("schedule-end-label").textContent = t("scheduleEnd");
+  document.getElementById("btn-save-schedule").textContent = t("calendarSave");
+  renderScheduleDays();
   document.getElementById("card-vip-desc").textContent = t("cardVipDesc");
   document.getElementById("input-vip-rules").placeholder = t("vipPlaceholder");
   document.getElementById("btn-save-vip").textContent = t("calendarSave");
@@ -519,6 +527,29 @@ function renderInstalledList() {
   });
 }
 
+function renderScheduleDays() {
+  const container = document.getElementById("schedule-days");
+  if (!container) return;
+  container.innerHTML = "";
+  const keys = ["daySun", "dayMon", "dayTue", "dayWed", "dayThu", "dayFri", "daySat"];
+  keys.forEach((key, day) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const active = scheduleDays.includes(day);
+    btn.className = "day-chip" + (active ? " active" : "");
+    btn.textContent = t(key);
+    btn.addEventListener("click", () => {
+      if (scheduleDays.includes(day)) {
+        scheduleDays = scheduleDays.filter((d) => d !== day);
+      } else {
+        scheduleDays = [...scheduleDays, day].sort((a, b) => a - b);
+      }
+      renderScheduleDays();
+    });
+    container.appendChild(btn);
+  });
+}
+
 function renderDndButton() {
   const btn = document.getElementById("btn-dnd");
   btn.classList.toggle("dnd-active", dndEnabled);
@@ -867,6 +898,16 @@ async function init() {
   document.getElementById("input-vip-rules").value = Array.isArray(vipRules)
     ? vipRules.join(", ")
     : "";
+  const sched = await invoke("get_dnd_schedule").catch(() => ({
+    enabled: false,
+    start_time: "22:00",
+    end_time: "08:00",
+    days: [0, 1, 2, 3, 4, 5, 6],
+  }));
+  document.getElementById("input-schedule-enabled").checked = Boolean(sched.enabled);
+  document.getElementById("input-schedule-start").value = sched.start_time || "22:00";
+  document.getElementById("input-schedule-end").value = sched.end_time || "08:00";
+  scheduleDays = Array.isArray(sched.days) ? sched.days : [0, 1, 2, 3, 4, 5, 6];
   notificationHistory = await invoke("get_notification_history").catch(() => []);
   secondaryId = await invoke("get_split_state");
   activeId = services[0]?.id ?? null;
@@ -1052,6 +1093,26 @@ async function init() {
         language: document.getElementById("input-spellcheck-lang").value.trim(),
       });
       setStatus(t("spellcheckSaved"));
+    } catch (err) {
+      showError(typeof err === "string" ? err : t("errorSave"));
+    }
+  });
+
+  document.getElementById("btn-save-schedule").addEventListener("click", async () => {
+    hideError();
+    setStatus("");
+    try {
+      const saved = await invoke("set_dnd_schedule", {
+        schedule: {
+          enabled: document.getElementById("input-schedule-enabled").checked,
+          start_time: document.getElementById("input-schedule-start").value,
+          end_time: document.getElementById("input-schedule-end").value,
+          days: scheduleDays,
+        },
+      });
+      scheduleDays = Array.isArray(saved.days) ? saved.days : scheduleDays;
+      renderScheduleDays();
+      setStatus(t("scheduleSaved"));
     } catch (err) {
       showError(typeof err === "string" ? err : t("errorSave"));
     }

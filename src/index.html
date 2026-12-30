@@ -203,6 +203,31 @@
 
             <div class="settings-card calendar-card">
               <div class="settings-info">
+                <h3 id="card-schedule-title">Scheduled Do Not Disturb</h3>
+                <p id="card-schedule-desc">Automatically enable DND during recurring quiet hours (local time).</p>
+              </div>
+              <div class="calendar-controls">
+                <label class="checkbox-field">
+                  <input id="input-schedule-enabled" type="checkbox" />
+                  <span id="schedule-enable-label">Enable DND schedule</span>
+                </label>
+                <div class="schedule-row">
+                  <label class="schedule-time">
+                    <span id="schedule-start-label">From</span>
+                    <input id="input-schedule-start" class="inline-input" type="time" value="22:00" />
+                  </label>
+                  <label class="schedule-time">
+                    <span id="schedule-end-label">To</span>
+                    <input id="input-schedule-end" class="inline-input" type="time" value="08:00" />
+                  </label>
+                  <button id="btn-save-schedule" class="primary-btn" type="button">Save</button>
+                </div>
+                <div id="schedule-days" class="schedule-days" role="group" aria-label="Days of week"></div>
+              </div>
+            </div>
+
+            <div class="settings-card calendar-card">
+              <div class="settings-info">
                 <h3 id="card-vip-title">VIP contacts &amp; keywords</h3>
                 <p id="card-vip-desc">Comma-separated names or words that always bypass DND and mute.</p>
               </div>
