@@ -163,8 +163,9 @@ const TRANSLATIONS = {
     workspaceNone: "No workspace (All)",
     workspaceField: "Workspace",
     workspacePlaceholder: "e.g. Work or Personal",
-    workspaceAdd: "Add",
+    workspaceAdd: "Create workspace",
     workspaceAppsCount: "{count} apps",
+    workspaceAssignHint: "Click apps to include in this workspace:",
   },
   "pt-BR": {
     label: "PT-BR",
@@ -330,8 +331,9 @@ const TRANSLATIONS = {
     workspaceNone: "Sem workspace (Todos)",
     workspaceField: "Workspace",
     workspacePlaceholder: "Ex.: Trabalho ou Pessoal",
-    workspaceAdd: "Adicionar",
+    workspaceAdd: "Criar workspace",
     workspaceAppsCount: "{count} apps",
+    workspaceAssignHint: "Clique nos apps para incluir neste workspace:",
   },
 };
 

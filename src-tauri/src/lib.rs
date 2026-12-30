@@ -2545,21 +2545,60 @@ fn add_workspace(
     app: AppHandle,
     state: State<'_, AppState>,
     name: String,
+    color: Option<String>,
 ) -> Result<WorkspaceConfig, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("Workspace name cannot be empty.".into());
     }
+    let color = color
+        .map(|c| c.trim().to_string())
+        .filter(|c| c.starts_with('#') && (c.len() == 7 || c.len() == 4))
+        .unwrap_or_else(|| "#4f8cff".to_string());
     let (ws, list) = {
         let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
         let id = unique_workspace_id(&name, &cfg.workspaces);
-        let ws = WorkspaceConfig { id, name };
+        let ws = WorkspaceConfig { id, name, color };
         cfg.workspaces.push(ws.clone());
         save_config(&cfg)?;
         (ws, cfg.workspaces.clone())
     };
     let _ = app.emit_to(SIDEBAR_LABEL, "workspaces-updated", list);
     Ok(ws)
+}
+
+#[tauri::command]
+fn set_service_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    service_id: String,
+    workspace_id: Option<String>,
+) -> Result<Vec<ServiceConfig>, String> {
+    let next_ws = workspace_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let services = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        if let Some(ref id) = next_ws {
+            if !cfg.workspaces.iter().any(|w| &w.id == id) {
+                return Err(format!("Workspace '{id}' not found"));
+            }
+        }
+        let svc = cfg
+            .services
+            .iter_mut()
+            .find(|s| s.id == service_id)
+            .ok_or_else(|| format!("Service '{service_id}' not found"))?;
+        svc.workspace = next_ws;
+        save_config(&cfg)?;
+        cfg.services
+            .iter()
+            .filter(|s| s.enabled)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let _ = app.emit_to(SIDEBAR_LABEL, "services-updated", services.clone());
+    Ok(services)
 }
 
 #[tauri::command]
@@ -3198,6 +3237,7 @@ pub fn run() {
             rename_workspace,
             remove_workspace,
             set_active_workspace,
+            set_service_workspace,
             get_dnd,
             get_language,
             set_language,

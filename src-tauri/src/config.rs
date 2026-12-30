@@ -49,10 +49,16 @@ pub struct ServiceConfig {
     pub enabled: bool,
 }
 
+fn default_workspace_color() -> String {
+    "#4f8cff".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkspaceConfig {
     pub id: String,
     pub name: String,
+    #[serde(default = "default_workspace_color")]
+    pub color: String,
 }
 
 fn default_layout() -> String {
@@ -229,6 +235,7 @@ mod tests {
         let existing = vec![WorkspaceConfig {
             id: "work".to_string(),
             name: "Work".to_string(),
+            color: "#4f8cff".to_string(),
         }];
         assert_eq!(unique_workspace_id("Work", &existing), "work-2");
     }

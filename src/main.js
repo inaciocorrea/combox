@@ -206,6 +206,27 @@ function getSelectedPreset() {
   return PRESETS.find((p) => p.key === selectedPresetKey) || null;
 }
 
+const WORKSPACE_COLORS = ["#4f8cff", "#10b981", "#f59e0b", "#f43f5e", "#8b5cf6", "#06b6d4"];
+let selectedWorkspaceColor = WORKSPACE_COLORS[0];
+
+function renderWorkspaceColorPicker() {
+  const picker = document.getElementById("ws-color-picker");
+  if (!picker) return;
+  picker.innerHTML = "";
+  for (const color of WORKSPACE_COLORS) {
+    const swatch = document.createElement("button");
+    swatch.type = "button";
+    swatch.className = "ws-swatch" + (color === selectedWorkspaceColor ? " active" : "");
+    swatch.style.background = color;
+    swatch.title = color;
+    swatch.addEventListener("click", () => {
+      selectedWorkspaceColor = color;
+      renderWorkspaceColorPicker();
+    });
+    picker.appendChild(swatch);
+  }
+}
+
 function renderWorkspaceBar() {
   const bar = document.getElementById("workspace-bar");
   if (!bar) return;
@@ -213,30 +234,56 @@ function renderWorkspaceBar() {
   bar.hidden = workspaces.length === 0;
   if (workspaces.length === 0) return;
 
-  const makePill = (id, label, title, hasUnread) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className =
-      "ws-pill" +
-      (activeWorkspaceId === id ? " active" : "") +
-      (hasUnread && activeWorkspaceId !== id ? " has-unread" : "");
-    btn.textContent = label;
-    btn.title = title;
-    btn.addEventListener("click", async () => {
-      activeWorkspaceId = await invoke("set_active_workspace", { workspaceId: id });
-      renderAll();
-    });
-    return btn;
-  };
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.className = "ws-pill" + (activeWorkspaceId === null ? " active" : "");
+  allBtn.title = t("workspaceAll");
+  if (currentLayout === "side") {
+    allBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<rect x="3" y="3" width="7" height="7" rx="1.5"/>' +
+      '<rect x="14" y="3" width="7" height="7" rx="1.5"/>' +
+      '<rect x="3" y="14" width="7" height="7" rx="1.5"/>' +
+      '<rect x="14" y="14" width="7" height="7" rx="1.5"/>' +
+      "</svg>";
+  } else {
+    allBtn.textContent = t("workspaceAll");
+  }
+  allBtn.addEventListener("click", async () => {
+    activeWorkspaceId = await invoke("set_active_workspace", { workspaceId: null });
+    renderAll();
+  });
+  bar.appendChild(allBtn);
 
-  bar.appendChild(makePill(null, t("workspaceAll"), t("workspaceAll"), false));
   for (const ws of workspaces) {
     const hasUnread = services.some(
       (s) => s.workspace === ws.id && (unreadCounts.get(s.id) || 0) > 0 && s.show_badge !== false
     );
-    const shortLabel =
-      currentLayout === "side" ? ws.name.slice(0, 4).toUpperCase() : ws.name;
-    bar.appendChild(makePill(ws.id, shortLabel, ws.name, hasUnread));
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className =
+      "ws-pill ws-colored" +
+      (activeWorkspaceId === ws.id ? " active" : "") +
+      (hasUnread && activeWorkspaceId !== ws.id ? " has-unread" : "");
+    btn.style.setProperty("--ws-color", ws.color || "#4f8cff");
+    btn.title = ws.name;
+
+    if (currentLayout === "side") {
+      btn.textContent = ws.name.trim().slice(0, 1).toUpperCase() || "W";
+    } else {
+      const dot = document.createElement("span");
+      dot.className = "ws-dot";
+      const label = document.createElement("span");
+      label.textContent = ws.name;
+      btn.appendChild(dot);
+      btn.appendChild(label);
+    }
+
+    btn.addEventListener("click", async () => {
+      activeWorkspaceId = await invoke("set_active_workspace", { workspaceId: ws.id });
+      renderAll();
+    });
+    bar.appendChild(btn);
   }
 }
 
@@ -267,6 +314,7 @@ function renderWorkspaceOptions() {
 }
 
 function renderWorkspacesManager() {
+  renderWorkspaceColorPicker();
   const list = document.getElementById("workspaces-list");
   if (!list) return;
   list.innerHTML = "";
@@ -274,9 +322,17 @@ function renderWorkspacesManager() {
   for (const ws of workspaces) {
     const row = document.createElement("div");
     row.className = "ws-item";
+    row.style.setProperty("--ws-color", ws.color || "#4f8cff");
+
+    const top = document.createElement("div");
+    top.className = "ws-item-top";
 
     const meta = document.createElement("div");
     meta.className = "ws-item-meta";
+
+    const badge = document.createElement("span");
+    badge.className = "ws-item-badge";
+    badge.textContent = ws.name.trim().slice(0, 1).toUpperCase() || "W";
 
     const name = document.createElement("strong");
     name.textContent = ws.name;
@@ -286,6 +342,7 @@ function renderWorkspacesManager() {
     countSpan.className = "ws-item-count";
     countSpan.textContent = t("workspaceAppsCount").replace("{count}", String(count));
 
+    meta.appendChild(badge);
     meta.appendChild(name);
     meta.appendChild(countSpan);
 
@@ -299,8 +356,36 @@ function renderWorkspacesManager() {
       renderAll();
     });
 
-    row.appendChild(meta);
-    row.appendChild(removeBtn);
+    top.appendChild(meta);
+    top.appendChild(removeBtn);
+    row.appendChild(top);
+
+    if (services.length > 0) {
+      const hint = document.createElement("div");
+      hint.className = "ws-app-hint";
+      hint.textContent = t("workspaceAssignHint");
+      row.appendChild(hint);
+
+      const chips = document.createElement("div");
+      chips.className = "ws-app-chips";
+      for (const svc of services) {
+        const assigned = svc.workspace === ws.id;
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "ws-app-chip" + (assigned ? " active" : "");
+        chip.textContent = svc.name;
+        chip.addEventListener("click", async () => {
+          services = await invoke("set_service_workspace", {
+            serviceId: svc.id,
+            workspaceId: assigned ? null : ws.id,
+          });
+          renderAll();
+        });
+        chips.appendChild(chip);
+      }
+      row.appendChild(chips);
+    }
+
     list.appendChild(row);
   }
 }
@@ -1123,7 +1208,7 @@ async function init() {
     if (!name) return;
     hideError();
     try {
-      const ws = await invoke("add_workspace", { name });
+      const ws = await invoke("add_workspace", { name, color: selectedWorkspaceColor });
       if (!workspaces.some((w) => w.id === ws.id)) {
         workspaces.push(ws);
       }
