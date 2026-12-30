@@ -4,6 +4,8 @@ const listen = window.__TAURI__.event.listen;
 const { SERVICE_ICONS, PRESET_CATEGORIES, PRESETS } = window.COMBOX_PRESETS;
 
 let services = [];
+let workspaces = [];
+let activeWorkspaceId = null;
 let activeId = null;
 let secondaryId = null;
 let panelOpen = false;
@@ -123,6 +125,10 @@ function applyStaticTranslations() {
   document.getElementById("btn-close-panel").textContent = t("back");
 
   document.getElementById("presets-heading").textContent = t("presetsHeading");
+  document.getElementById("card-workspaces-title").textContent = t("workspacesTitle");
+  document.getElementById("card-workspaces-desc").textContent = t("workspacesDesc");
+  document.getElementById("input-new-workspace").placeholder = t("workspacePlaceholder");
+  document.getElementById("btn-add-workspace").textContent = t("workspaceAdd");
   document.getElementById("installed-heading").textContent = t("installedHeading");
 
   const setLabel = (inputId, text) => {
@@ -134,6 +140,7 @@ function applyStaticTranslations() {
   document.getElementById("input-name").placeholder = t("namePlaceholder");
   setLabel("input-label", t("fieldLabel"));
   setLabel("input-url", t("fieldUrl"));
+  setLabel("input-workspace", t("workspaceField"));
   const summary = document.querySelector(".advanced summary");
   if (summary) summary.textContent = t("advanced");
   setLabel("input-hibernate", t("fieldHibernate"));
@@ -199,13 +206,117 @@ function getSelectedPreset() {
   return PRESETS.find((p) => p.key === selectedPresetKey) || null;
 }
 
+function renderWorkspaceBar() {
+  const bar = document.getElementById("workspace-bar");
+  if (!bar) return;
+  bar.innerHTML = "";
+  bar.hidden = workspaces.length === 0;
+  if (workspaces.length === 0) return;
+
+  const makePill = (id, label, title, hasUnread) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className =
+      "ws-pill" +
+      (activeWorkspaceId === id ? " active" : "") +
+      (hasUnread && activeWorkspaceId !== id ? " has-unread" : "");
+    btn.textContent = label;
+    btn.title = title;
+    btn.addEventListener("click", async () => {
+      activeWorkspaceId = await invoke("set_active_workspace", { workspaceId: id });
+      renderAll();
+    });
+    return btn;
+  };
+
+  bar.appendChild(makePill(null, t("workspaceAll"), t("workspaceAll"), false));
+  for (const ws of workspaces) {
+    const hasUnread = services.some(
+      (s) => s.workspace === ws.id && (unreadCounts.get(s.id) || 0) > 0 && s.show_badge !== false
+    );
+    const shortLabel =
+      currentLayout === "side" ? ws.name.slice(0, 4).toUpperCase() : ws.name;
+    bar.appendChild(makePill(ws.id, shortLabel, ws.name, hasUnread));
+  }
+}
+
+function renderWorkspaceOptions() {
+  const field = document.getElementById("workspace-field");
+  const select = document.getElementById("input-workspace");
+  if (!field || !select) return;
+
+  field.hidden = workspaces.length === 0;
+  const previous = select.value;
+  select.innerHTML = "";
+
+  const noneOpt = document.createElement("option");
+  noneOpt.value = "";
+  noneOpt.textContent = t("workspaceNone");
+  select.appendChild(noneOpt);
+
+  for (const ws of workspaces) {
+    const opt = document.createElement("option");
+    opt.value = ws.id;
+    opt.textContent = ws.name;
+    select.appendChild(opt);
+  }
+
+  if (previous && workspaces.some((w) => w.id === previous)) {
+    select.value = previous;
+  }
+}
+
+function renderWorkspacesManager() {
+  const list = document.getElementById("workspaces-list");
+  if (!list) return;
+  list.innerHTML = "";
+
+  for (const ws of workspaces) {
+    const row = document.createElement("div");
+    row.className = "ws-item";
+
+    const meta = document.createElement("div");
+    meta.className = "ws-item-meta";
+
+    const name = document.createElement("strong");
+    name.textContent = ws.name;
+
+    const count = services.filter((s) => s.workspace === ws.id).length;
+    const countSpan = document.createElement("span");
+    countSpan.className = "ws-item-count";
+    countSpan.textContent = t("workspaceAppsCount").replace("{count}", String(count));
+
+    meta.appendChild(name);
+    meta.appendChild(countSpan);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "danger-btn";
+    removeBtn.textContent = t("remove");
+    removeBtn.addEventListener("click", async () => {
+      workspaces = await invoke("remove_workspace", { workspaceId: ws.id });
+      if (activeWorkspaceId === ws.id) activeWorkspaceId = null;
+      renderAll();
+    });
+
+    row.appendChild(meta);
+    row.appendChild(removeBtn);
+    list.appendChild(row);
+  }
+}
+
 function renderSidebar() {
   document.getElementById("layout").dataset.layout = currentLayout;
+  renderWorkspaceBar();
 
   const container = document.getElementById("services");
   container.innerHTML = "";
 
-  for (const service of services) {
+  const visibleServices = activeWorkspaceId
+    ? services.filter((s) => s.workspace === activeWorkspaceId)
+    : services;
+
+  for (const service of visibleServices) {
     const isHibernated = hibernatedIds.has(service.id);
     const isPrimary = !panelOpen && !paletteOpen && service.id === activeId;
     const isSecondary = !panelOpen && !paletteOpen && service.id === secondaryId;
@@ -357,6 +468,8 @@ function startEdit(service) {
   document.getElementById("input-open-links-inside").checked = Boolean(service.open_links_inside);
   document.getElementById("input-isolated-session").checked = Boolean(service.isolated_session);
   document.getElementById("input-notify-title").checked = Boolean(service.notify_on_title_change);
+  renderWorkspaceOptions();
+  document.getElementById("input-workspace").value = service.workspace || "";
   document.getElementById("btn-submit").textContent = t("saveSubmit");
   document.getElementById("btn-cancel-edit").hidden = false;
   panelMode = "add";
@@ -374,6 +487,7 @@ function resetFormMode() {
   selectedPresetKey = null;
   document.getElementById("add-form").reset();
   document.getElementById("input-show-badge").checked = true;
+  document.getElementById("input-workspace").value = activeWorkspaceId || "";
   document.getElementById("btn-submit").textContent = t("addSubmit");
   document.getElementById("btn-cancel-edit").hidden = true;
 }
@@ -414,7 +528,11 @@ function renderInstalledList() {
       : "";
     const zoomPct = Math.round((service.zoom || 1.0) * 100);
     const zoomLabel = zoomPct !== 100 ? ` · ${zoomPct}%` : "";
-    url.textContent = service.url + hib + zoomLabel;
+    const wsObj = service.workspace
+      ? workspaces.find((w) => w.id === service.workspace)
+      : null;
+    const wsLabel = wsObj ? ` · ${wsObj.name}` : "";
+    url.textContent = service.url + hib + zoomLabel + wsLabel;
 
     meta.appendChild(name);
     meta.appendChild(url);
@@ -644,6 +762,8 @@ function renderPanel() {
 
   renderLayoutButton();
   renderDndButton();
+  renderWorkspaceOptions();
+  renderWorkspacesManager();
   renderPresets();
   renderInstalledList();
   renderActivityList();
@@ -846,6 +966,8 @@ async function closePanel() {
 
 async function init() {
   services = await invoke("get_services");
+  workspaces = await invoke("get_workspaces").catch(() => []);
+  activeWorkspaceId = await invoke("get_active_workspace").catch(() => null);
   dndEnabled = await invoke("get_dnd");
   currentLayout = await invoke("get_layout");
   currentLanguage = resolveLanguage(await invoke("get_language"));
@@ -903,6 +1025,16 @@ async function init() {
 
   await listen("services-updated", (event) => {
     services = event.payload;
+    renderAll();
+  });
+
+  await listen("workspaces-updated", (event) => {
+    workspaces = Array.isArray(event.payload) ? event.payload : [];
+    renderAll();
+  });
+
+  await listen("active-workspace-changed", (event) => {
+    activeWorkspaceId = event.payload || null;
     renderAll();
   });
 
@@ -983,6 +1115,30 @@ async function init() {
     returnToSettings = true;
     resetFormMode();
     await openPanel("add");
+  });
+
+  const handleAddWorkspace = async () => {
+    const input = document.getElementById("input-new-workspace");
+    const name = input.value.trim();
+    if (!name) return;
+    hideError();
+    try {
+      const ws = await invoke("add_workspace", { name });
+      if (!workspaces.some((w) => w.id === ws.id)) {
+        workspaces.push(ws);
+      }
+      input.value = "";
+      renderAll();
+    } catch (err) {
+      showError(typeof err === "string" ? err : t("errorSave"));
+    }
+  };
+  document.getElementById("btn-add-workspace").addEventListener("click", handleAddWorkspace);
+  document.getElementById("input-new-workspace").addEventListener("keydown", async (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      await handleAddWorkspace();
+    }
   });
 
   document.getElementById("btn-close-panel").addEventListener("click", closePanel);
@@ -1291,6 +1447,7 @@ async function init() {
       show_badge: document.getElementById("input-show-badge").checked,
       open_links_inside: document.getElementById("input-open-links-inside").checked,
       isolated_session: document.getElementById("input-isolated-session").checked,
+      workspace: document.getElementById("input-workspace").value || "",
     };
 
     try {

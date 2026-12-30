@@ -42,9 +42,17 @@ pub struct ServiceConfig {
     /// When false, shares the default WebView2 environment to save RAM.
     #[serde(default)]
     pub isolated_session: bool,
+    #[serde(default)]
+    pub workspace: Option<String>,
     #[serde(default = "default_zoom")]
     pub zoom: f64,
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceConfig {
+    pub id: String,
+    pub name: String,
 }
 
 fn default_layout() -> String {
@@ -75,6 +83,10 @@ pub struct AppConfig {
     pub spellcheck_language: Option<String>,
     #[serde(default)]
     pub vip_rules: Vec<String>,
+    #[serde(default)]
+    pub workspaces: Vec<WorkspaceConfig>,
+    #[serde(default)]
+    pub active_workspace: Option<String>,
     pub services: Vec<ServiceConfig>,
 }
 
@@ -90,6 +102,8 @@ impl Default for AppConfig {
             spellcheck_enabled: true,
             spellcheck_language: None,
             vip_rules: Vec::new(),
+            workspaces: Vec::new(),
+            active_workspace: None,
             services: Vec::new(),
         }
     }
@@ -126,7 +140,7 @@ pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
     fs::write(dir.join("config.json"), json).map_err(|e| e.to_string())
 }
 
-pub fn unique_service_id(name: &str, existing: &[ServiceConfig]) -> String {
+fn slugify_id(name: &str, fallback: &str) -> String {
     let mut base = String::new();
     let mut last_dash = false;
     for ch in name.chars() {
@@ -139,16 +153,41 @@ pub fn unique_service_id(name: &str, existing: &[ServiceConfig]) -> String {
         }
     }
     let base = base.trim_matches('-');
-    let base = if base.is_empty() { "app" } else { base };
+    if base.is_empty() {
+        fallback.to_string()
+    } else {
+        base.to_string()
+    }
+}
+
+pub fn unique_service_id(name: &str, existing: &[ServiceConfig]) -> String {
+    let base = slugify_id(name, "app");
 
     if !existing.iter().any(|s| s.id == base) {
-        return base.to_string();
+        return base;
     }
 
     let mut n = 2;
     loop {
         let candidate = format!("{base}-{n}");
         if !existing.iter().any(|s| s.id == candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+pub fn unique_workspace_id(name: &str, existing: &[WorkspaceConfig]) -> String {
+    let base = slugify_id(name, "workspace");
+
+    if !existing.iter().any(|w| w.id == base) {
+        return base;
+    }
+
+    let mut n = 2;
+    loop {
+        let candidate = format!("{base}-{n}");
+        if !existing.iter().any(|w| w.id == candidate) {
             return candidate;
         }
         n += 1;
@@ -176,9 +215,22 @@ mod tests {
             show_badge: true,
             open_links_inside: false,
             isolated_session: false,
+            workspace: None,
             zoom: 1.0,
             enabled: true,
         }
+    }
+
+    #[test]
+    fn unique_workspace_id_slugifies_and_deduplicates() {
+        assert_eq!(unique_workspace_id("Work & Clients!", &[]), "work-clients");
+        assert_eq!(unique_workspace_id("   ", &[]), "workspace");
+
+        let existing = vec![WorkspaceConfig {
+            id: "work".to_string(),
+            name: "Work".to_string(),
+        }];
+        assert_eq!(unique_workspace_id("Work", &existing), "work-2");
     }
 
     #[test]
@@ -199,6 +251,16 @@ mod tests {
         assert_eq!(cfg.split_ratio, 0.5);
         assert!(cfg.spellcheck_enabled);
         assert!(cfg.vip_rules.is_empty());
+        assert!(cfg.workspaces.is_empty());
+        assert!(cfg.active_workspace.is_none());
         assert!(cfg.services.is_empty());
+    }
+
+    #[test]
+    fn legacy_config_without_workspaces_deserializes() {
+        let raw = r#"{"services": []}"#;
+        let cfg: AppConfig = serde_json::from_str(raw).expect("valid legacy config");
+        assert!(cfg.workspaces.is_empty());
+        assert!(cfg.active_workspace.is_none());
     }
 }

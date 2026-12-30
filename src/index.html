@@ -9,6 +9,7 @@
   <body>
     <div id="layout" class="layout" data-layout="top">
       <nav class="bar" aria-label="Services">
+        <div id="workspace-bar" class="workspace-bar" hidden></div>
         <div id="services" class="services"></div>
         <div class="bar-actions">
           <button id="btn-palette" class="cmd-btn" type="button" title="Quick search (Ctrl+K)">
@@ -102,6 +103,11 @@
                   <input id="input-url" type="text" placeholder="https://web.whatsapp.com" required />
                 </label>
 
+                <label id="workspace-field" class="field" hidden>
+                  <span>Workspace</span>
+                  <select id="input-workspace"></select>
+                </label>
+
                 <details class="advanced">
                   <summary>Advanced options</summary>
 
@@ -183,6 +189,22 @@
               <h2 id="installed-heading" hidden>Added apps</h2>
               <div id="installed-list" class="installed-list"></div>
             </section>
+            <div class="settings-card ws-card">
+              <div class="settings-info">
+                <h3 id="card-workspaces-title">Workspaces</h3>
+                <p id="card-workspaces-desc">Group apps (e.g. Work, Personal) to keep your bar focused.</p>
+              </div>
+              <div class="form-row">
+                <input
+                  id="input-new-workspace"
+                  class="inline-input grow"
+                  type="text"
+                  placeholder="e.g. Work or Personal"
+                />
+                <button id="btn-add-workspace" class="secondary-btn" type="button">Add</button>
+              </div>
+              <div id="workspaces-list" class="ws-list"></div>
+            </div>
           </div>
 
           <!-- Settings Tab: Notifications & Focus -->

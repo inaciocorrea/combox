@@ -5,8 +5,8 @@ mod links;
 mod notif_icon;
 
 use config::{
-    load_or_create_config, save_config, service_data_dir, unique_service_id, AppConfig,
-    ServiceConfig,
+    load_or_create_config, save_config, service_data_dir, unique_service_id, unique_workspace_id,
+    AppConfig, ServiceConfig, WorkspaceConfig,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -190,6 +190,7 @@ struct NewServiceInput {
     show_badge: Option<bool>,
     open_links_inside: Option<bool>,
     isolated_session: Option<bool>,
+    workspace: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -209,6 +210,7 @@ struct UpdateServiceInput {
     show_badge: Option<bool>,
     open_links_inside: Option<bool>,
     isolated_session: Option<bool>,
+    workspace: Option<String>,
 }
 
 fn service_label(service_id: &str) -> String {
@@ -2521,6 +2523,130 @@ async fn switch_service(app: AppHandle, service_id: String) -> Result<(), String
 }
 
 #[tauri::command]
+fn get_workspaces(state: State<'_, AppState>) -> Vec<WorkspaceConfig> {
+    state
+        .config
+        .lock()
+        .map(|cfg| cfg.workspaces.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_active_workspace(state: State<'_, AppState>) -> Option<String> {
+    state
+        .config
+        .lock()
+        .ok()
+        .and_then(|cfg| cfg.active_workspace.clone())
+}
+
+#[tauri::command]
+fn add_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<WorkspaceConfig, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Workspace name cannot be empty.".into());
+    }
+    let (ws, list) = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let id = unique_workspace_id(&name, &cfg.workspaces);
+        let ws = WorkspaceConfig { id, name };
+        cfg.workspaces.push(ws.clone());
+        save_config(&cfg)?;
+        (ws, cfg.workspaces.clone())
+    };
+    let _ = app.emit_to(SIDEBAR_LABEL, "workspaces-updated", list);
+    Ok(ws)
+}
+
+#[tauri::command]
+fn rename_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+    name: String,
+) -> Result<Vec<WorkspaceConfig>, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Workspace name cannot be empty.".into());
+    }
+    let list = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let ws = cfg
+            .workspaces
+            .iter_mut()
+            .find(|w| w.id == workspace_id)
+            .ok_or_else(|| format!("Workspace '{workspace_id}' not found"))?;
+        ws.name = name;
+        save_config(&cfg)?;
+        cfg.workspaces.clone()
+    };
+    let _ = app.emit_to(SIDEBAR_LABEL, "workspaces-updated", list.clone());
+    Ok(list)
+}
+
+#[tauri::command]
+fn remove_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+) -> Result<Vec<WorkspaceConfig>, String> {
+    let (workspaces, services, active_ws) = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.workspaces.retain(|w| w.id != workspace_id);
+        for svc in &mut cfg.services {
+            if svc.workspace.as_deref() == Some(workspace_id.as_str()) {
+                svc.workspace = None;
+            }
+        }
+        if cfg.active_workspace.as_deref() == Some(workspace_id.as_str()) {
+            cfg.active_workspace = None;
+        }
+        save_config(&cfg)?;
+        (
+            cfg.workspaces.clone(),
+            cfg.services
+                .iter()
+                .filter(|s| s.enabled)
+                .cloned()
+                .collect::<Vec<_>>(),
+            cfg.active_workspace.clone(),
+        )
+    };
+    let _ = app.emit_to(SIDEBAR_LABEL, "workspaces-updated", workspaces.clone());
+    let _ = app.emit_to(SIDEBAR_LABEL, "services-updated", services);
+    let _ = app.emit_to(SIDEBAR_LABEL, "active-workspace-changed", active_ws);
+    Ok(workspaces)
+}
+
+#[tauri::command]
+fn set_active_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+) -> Result<Option<String>, String> {
+    let next = workspace_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let saved = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        if let Some(ref id) = next {
+            if !cfg.workspaces.iter().any(|w| &w.id == id) {
+                return Err(format!("Workspace '{id}' not found"));
+            }
+        }
+        cfg.active_workspace = next;
+        save_config(&cfg)?;
+        cfg.active_workspace.clone()
+    };
+    let _ = app.emit_to(SIDEBAR_LABEL, "active-workspace-changed", saved.clone());
+    Ok(saved)
+}
+
+#[tauri::command]
 async fn add_service(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2557,6 +2683,10 @@ async fn add_service(
     let show_badge = input.show_badge.unwrap_or(true);
     let open_links_inside = input.open_links_inside.unwrap_or(false);
     let requested_isolated = input.isolated_session.unwrap_or(false);
+    let workspace = input
+        .workspace
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let new_host = tauri::Url::parse(&url)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
@@ -2593,6 +2723,7 @@ async fn add_service(
             show_badge,
             open_links_inside,
             isolated_session,
+            workspace,
             zoom: 1.0,
             enabled: true,
         };
@@ -2692,6 +2823,14 @@ async fn update_service(
         }
         if let Some(flag) = input.isolated_session {
             svc.isolated_session = flag;
+        }
+        if let Some(ws) = input.workspace {
+            let trimmed = ws.trim();
+            svc.workspace = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
         }
 
         let clone = svc.clone();
@@ -3053,6 +3192,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_services,
+            get_workspaces,
+            get_active_workspace,
+            add_workspace,
+            rename_workspace,
+            remove_workspace,
+            set_active_workspace,
             get_dnd,
             get_language,
             set_language,
