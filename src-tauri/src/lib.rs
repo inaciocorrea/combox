@@ -224,6 +224,34 @@ fn is_allowed_url(url: &tauri::Url, allowed_hosts: &[String]) -> bool {
         .any(|allowed| host == allowed || host.ends_with(&format!(".{allowed}")))
 }
 
+fn is_auth_host(url: &tauri::Url) -> bool {
+    const AUTH_HOSTS: &[&str] = &[
+        "accounts.google.com",
+        "myaccount.google.com",
+        "oauth2.googleapis.com",
+        "login.microsoftonline.com",
+        "login.live.com",
+        "login.microsoft.com",
+        "account.live.com",
+        "sts.windows.net",
+        "appleid.apple.com",
+        "idmsa.apple.com",
+        "auth0.com",
+        "okta.com",
+        "oktapreview.com",
+        "onelogin.com",
+        "duosecurity.com",
+        "pingidentity.com",
+    ];
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    AUTH_HOSTS
+        .iter()
+        .any(|allowed| host == *allowed || host.ends_with(&format!(".{allowed}")))
+}
+
 fn default_short_label(name: &str) -> String {
     let chars: String = name
         .split_whitespace()
@@ -2069,7 +2097,7 @@ fn create_service_webview(
             if open_deep_link(&app_for_nav, url.as_str(), Some(&svc_id_for_nav)) {
                 return false;
             }
-            if open_links_inside || is_allowed_url(url, &allowed_hosts) {
+            if open_links_inside || is_allowed_url(url, &allowed_hosts) || is_auth_host(url) {
                 return true;
             }
             open_in_browser(&app_for_nav, url.as_str());
@@ -2084,7 +2112,7 @@ fn create_service_webview(
             if open_deep_link(&app_for_new_win, url.as_str(), Some(&svc_id_for_new_win)) {
                 return NewWindowResponse::Deny;
             }
-            if open_links_inside || is_allowed_url(&url, &allowed_hosts_new_win) {
+            if open_links_inside || is_allowed_url(&url, &allowed_hosts_new_win) || is_auth_host(&url) {
                 if let Ok(js_url) = serde_json::to_string(url.as_str()) {
                     if let Some(window) = app_for_new_win.get_window(MAIN_WINDOW_LABEL) {
                         if let Some(wv) = window.get_webview(&service_label(&svc_id_for_new_win)) {
@@ -3224,5 +3252,19 @@ mod tests {
         assert!(!is_allowed_url(&blocked, &hosts));
         assert_eq!(default_short_label("Work Slack"), "WS");
         assert_eq!(default_short_label("   "), "AP");
+    }
+
+    #[test]
+    fn allows_common_sso_auth_hosts() {
+        let google = tauri::Url::parse("https://accounts.google.com/o/oauth2/auth").unwrap();
+        let ms = tauri::Url::parse("https://login.microsoftonline.com/common/oauth2").unwrap();
+        let okta = tauri::Url::parse("https://company.okta.com/app/slack").unwrap();
+        let external = tauri::Url::parse("https://example.com/article").unwrap();
+        let spoof = tauri::Url::parse("https://evil-okta.com/login").unwrap();
+        assert!(is_auth_host(&google));
+        assert!(is_auth_host(&ms));
+        assert!(is_auth_host(&okta));
+        assert!(!is_auth_host(&external));
+        assert!(!is_auth_host(&spoof));
     }
 }

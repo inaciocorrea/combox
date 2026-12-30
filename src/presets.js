@@ -142,7 +142,7 @@ const PRESETS = [
     name: "Slack",
     short_label: "SL",
     url: "https://app.slack.com/client",
-    allowed_hosts: ["app.slack.com", "slack.com"],
+    allowed_hosts: ["app.slack.com", "slack.com", "slackb.com", "slack-edge.com"],
     user_agent: null,
   },
   {
