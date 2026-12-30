@@ -1517,10 +1517,11 @@ fn set_vip_rules(state: State<'_, AppState>, rules: Vec<String>) -> Result<Vec<S
 fn apply_dnd_schedule_once(app: &AppHandle) {
     let schedule = {
         let state = app.state::<AppState>();
-        match state.config.lock() {
+        let sched = match state.config.lock() {
             Ok(cfg) => cfg.dnd_schedule.clone(),
             Err(_) => return,
-        }
+        };
+        sched
     };
 
     let should_be_active = if schedule.enabled {
