@@ -1223,6 +1223,10 @@ async function init() {
     renderAll();
   });
 
+  await listen("cycle-workspace", async (event) => {
+    await cycleWorkspace(Number(event.payload) || 1);
+  });
+
   await listen("open-palette", () => {
     paletteOpen = true;
     paletteIndex = 0;

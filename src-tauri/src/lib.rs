@@ -116,6 +116,28 @@ const WEBVIEW2_NOTIF_BRIDGE_JS: &str = r#"
       url: url.href,
     }));
   }, true);
+
+  window.addEventListener("keydown", function (event) {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    if (!window.chrome || !window.chrome.webview || !window.chrome.webview.postMessage) return;
+
+    let delta = 0;
+    if (event.key === "Tab") {
+      delta = event.shiftKey ? -1 : 1;
+    } else if (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowRight")) {
+      delta = 1;
+    } else if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowLeft")) {
+      delta = -1;
+    }
+    if (delta === 0) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    window.chrome.webview.postMessage(JSON.stringify({
+      type: "combox-cycle-workspace",
+      delta,
+    }));
+  }, true);
 })();
 "#;
 
@@ -1788,6 +1810,12 @@ fn setup_webview_hooks(
                     return Ok(());
                 };
                 let msg_type = value.get("type").and_then(|v| v.as_str());
+
+                if msg_type == Some("combox-cycle-workspace") {
+                    let delta = value.get("delta").and_then(|v| v.as_i64()).unwrap_or(1);
+                    let _ = app.emit_to(SIDEBAR_LABEL, "cycle-workspace", delta);
+                    return Ok(());
+                }
 
                 if msg_type == Some("combox-open-url") {
                     if let Some(raw_url) = value.get("url").and_then(|v| v.as_str()) {
